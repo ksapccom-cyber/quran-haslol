@@ -1,0 +1,350 @@
+"use client";
+
+import { useEffect, useRef, useState, useCallback } from "react";
+import {
+  fetchPrayerTimes,
+  PrayerResponse,
+  prayerOrder,
+  nextPrayer,
+  formatTimeArabic,
+  calculationMethods,
+  adhanVoices,
+  getAdhanPrefs,
+  saveAdhanPrefs,
+  AdhanPrefs,
+} from "@/lib/prayer";
+import { detectLocation, UserLocation, saveLocation, clearLocation } from "@/lib/location";
+
+export default function PrayerPage() {
+  const [loc, setLoc] = useState<UserLocation | null>(null);
+  const [data, setData] = useState<PrayerResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [method, setMethod] = useState(4);
+  const [now, setNow] = useState(new Date());
+  const [prefs, setPrefs] = useState<AdhanPrefs>({ sound: "alafasy", silentMode: false, notifications: false });
+  const [showSettings, setShowSettings] = useState(false);
+  const [showManualEntry, setShowManualEntry] = useState(false);
+  const [cityInput, setCityInput] = useState("");
+  const [adhanRinging, setAdhanRinging] = useState<string | null>(null);
+  const adhanRef = useRef<HTMLAudioElement | null>(null);
+  const lastTriggeredRef = useRef<string>("");
+
+  useEffect(() => {
+    setPrefs(getAdhanPrefs());
+  }, []);
+
+  const loadData = useCallback(async (location: UserLocation, m: number) => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await fetchPrayerTimes(location.latitude, location.longitude, m);
+      setData(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "خطأ");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    detectLocation()
+      .then((l) => {
+        setLoc(l);
+        loadData(l, method);
+      })
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : "تعذر تحديد الموقع");
+        setLoading(false);
+      });
+  }, [loadData, method]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!data) return;
+    const next = nextPrayer(data.timings);
+    if (!next) return;
+    const todayKey = `${new Date().toDateString()}-${next.key}`;
+    if (next.in === 0 && lastTriggeredRef.current !== todayKey) {
+      lastTriggeredRef.current = todayKey;
+      triggerAdhan(next.name);
+    }
+  }, [now, data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const triggerAdhan = (prayerName: string) => {
+    const voice = adhanVoices.find((v) => v.id === prefs.sound);
+    if (!voice || !voice.url) return;
+    setAdhanRinging(prayerName);
+    if (adhanRef.current) {
+      adhanRef.current.pause();
+    }
+    adhanRef.current = new Audio(voice.url);
+    adhanRef.current.play().catch(() => {
+      /* silent */
+    });
+    adhanRef.current.onended = () => setAdhanRinging(null);
+    if (prefs.notifications && "Notification" in window && Notification.permission === "granted") {
+      new Notification("حان وقت الصلاة", { body: `حان الآن وقت صلاة ${prayerName}` });
+    }
+  };
+
+  const stopAdhan = () => {
+    if (adhanRef.current) {
+      adhanRef.current.pause();
+      adhanRef.current = null;
+    }
+    setAdhanRinging(null);
+  };
+
+  const handleRelocate = async () => {
+    clearLocation();
+    setLoading(true);
+    try {
+      const l = await detectLocation();
+      setLoc(l);
+      loadData(l, method);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "تعذر تحديد الموقع");
+      setLoading(false);
+    }
+  };
+
+  const handleManualCitySearch = async () => {
+    if (!cityInput.trim()) return;
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cityInput)}&format=json&limit=1&accept-language=ar`
+      );
+      const json = await res.json();
+      if (json.length === 0) {
+        setError("لم يتم العثور على المدينة");
+        return;
+      }
+      const l: UserLocation = {
+        latitude: parseFloat(json[0].lat),
+        longitude: parseFloat(json[0].lon),
+        city: cityInput,
+        country: "",
+      };
+      saveLocation(l);
+      setLoc(l);
+      setShowManualEntry(false);
+      setCityInput("");
+      loadData(l, method);
+    } catch {
+      setError("تعذر البحث عن المدينة");
+    }
+  };
+
+  const updatePrefs = (p: Partial<AdhanPrefs>) => {
+    const next = { ...prefs, ...p };
+    setPrefs(next);
+    saveAdhanPrefs(next);
+  };
+
+  const requestNotifications = async () => {
+    if (!("Notification" in window)) return;
+    const perm = await Notification.requestPermission();
+    updatePrefs({ notifications: perm === "granted" });
+  };
+
+  const next = data ? nextPrayer(data.timings) : null;
+  const hh = (n: number) => n.toString().padStart(2, "0");
+  const formatRemaining = (mins: number) => {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? `${h} س ${m} د` : `${m} د`;
+  };
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 py-6">
+      <div className="text-center mb-6 fade-in">
+        <div className="inline-flex items-center gap-2 bg-[var(--gold-light)] text-[var(--gold-dark)] px-4 py-1 rounded-full text-xs font-medium mb-3">
+          <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z" />
+          </svg>
+          مواقيت الصلاة
+        </div>
+        <h1 className="text-3xl font-bold text-[var(--primary-dark)]">مواعيد الصلاة</h1>
+        {loc && (
+          <p className="text-[var(--text-muted)] text-sm mt-1">
+            {loc.city || "موقع غير معروف"}{loc.country ? ` • ${loc.country}` : ""}
+          </p>
+        )}
+        {data && (
+          <p className="text-xs text-[var(--gold-dark)] mt-1">
+            {data.date.hijri.weekday.ar} {data.date.hijri.day} {data.date.hijri.month.ar} {data.date.hijri.year}هـ
+          </p>
+        )}
+      </div>
+
+      {error && (
+        <div className="bg-[var(--danger)]/10 text-[var(--danger)] p-3 rounded-xl text-sm mb-4 text-center">{error}</div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-center gap-2 mb-6">
+        <button
+          type="button"
+          onClick={handleRelocate}
+          className="px-4 py-2 bg-[var(--card)] border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--card-hover)] inline-flex items-center gap-2"
+        >
+          <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 010-5 2.5 2.5 0 010 5z" />
+          </svg>
+          تحديد موقعي الآن
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowManualEntry(!showManualEntry)}
+          className="px-4 py-2 bg-[var(--card)] border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--card-hover)]"
+        >
+          إدخال يدوي
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowSettings(!showSettings)}
+          className="px-4 py-2 bg-[var(--card)] border border-[var(--border)] rounded-lg text-sm hover:bg-[var(--card-hover)] inline-flex items-center gap-2"
+        >
+          <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z" />
+          </svg>
+          الإعدادات
+        </button>
+      </div>
+
+      {showManualEntry && (
+        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 mb-4 flex gap-2 flex-wrap">
+          <input
+            type="text"
+            placeholder="اكتب اسم المدينة بالإنجليزية أو العربية..."
+            value={cityInput}
+            onChange={(e) => setCityInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleManualCitySearch()}
+            className="flex-1 px-3 py-2 border border-[var(--border)] rounded-lg text-sm bg-[var(--card)] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+          />
+          <button type="button" onClick={handleManualCitySearch} className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm">
+            بحث
+          </button>
+        </div>
+      )}
+
+      {showSettings && (
+        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 mb-4 space-y-4">
+          <div>
+            <label htmlFor="method" className="text-sm font-medium text-[var(--foreground)] block mb-2">طريقة الحساب:</label>
+            <select
+              id="method"
+              value={method}
+              onChange={(e) => {
+                const m = parseInt(e.target.value);
+                setMethod(m);
+                if (loc) loadData(loc, m);
+              }}
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm bg-[var(--card)] text-[var(--foreground)]"
+            >
+              {calculationMethods.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="adhan" className="text-sm font-medium text-[var(--foreground)] block mb-2">صوت المؤذن:</label>
+            <select
+              id="adhan"
+              value={prefs.sound}
+              onChange={(e) => updatePrefs({ sound: e.target.value })}
+              className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm bg-[var(--card)] text-[var(--foreground)]"
+            >
+              {adhanVoices.map((v) => (
+                <option key={v.id} value={v.id}>{v.name}</option>
+              ))}
+            </select>
+          </div>
+          <label className="flex items-center gap-2 text-sm cursor-pointer">
+            <input
+              type="checkbox"
+              checked={prefs.silentMode}
+              onChange={(e) => updatePrefs({ silentMode: e.target.checked })}
+              className="w-4 h-4 accent-[var(--primary)]"
+            />
+            <span className="text-[var(--foreground)]">الوضع الصامت أثناء الصلاة (يكتم صوت التطبيق فقط)</span>
+          </label>
+          <div className="text-xs text-[var(--text-muted)] bg-[var(--card-hover)] p-2 rounded">
+            ملاحظة: المتصفح لا يستطيع كتم صوت الجوال كاملاً لقيود الأمان. الوضع الصامت يكتم صوت التطبيق فقط.
+          </div>
+          <button
+            type="button"
+            onClick={requestNotifications}
+            className={`w-full py-2 rounded-lg text-sm font-medium ${
+              prefs.notifications
+                ? "bg-[var(--success)]/20 text-[var(--success)]"
+                : "bg-[var(--primary)] text-white"
+            }`}
+          >
+            {prefs.notifications ? "التنبيهات مفعلة" : "تفعيل تنبيهات الصلاة"}
+          </button>
+        </div>
+      )}
+
+      {loading && (
+        <div className="text-center py-16">
+          <div className="animate-spin w-10 h-10 border-4 border-[var(--primary)] border-t-transparent rounded-full mx-auto mb-4" />
+          <p className="text-[var(--text-muted)]">جاري تحديد الموقع وجلب المواقيت...</p>
+        </div>
+      )}
+
+      {!loading && data && next && (
+        <>
+          <div className="bg-gradient-to-l from-[var(--primary-dark)] to-[var(--primary)] text-white rounded-2xl p-6 mb-6 text-center shadow-lg">
+            <p className="text-sm opacity-90 mb-2">الصلاة القادمة</p>
+            <h2 className="text-4xl font-bold mb-2">{next.name}</h2>
+            <p className="text-2xl font-mono">{formatTimeArabic(data.timings[next.key])}</p>
+            <p className="text-sm opacity-90 mt-3">بعد {formatRemaining(next.in)}</p>
+            <p className="text-xs opacity-80 mt-2 font-mono">
+              {hh(now.getHours())}:{hh(now.getMinutes())}:{hh(now.getSeconds())}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            {prayerOrder.map((p) => {
+              const isNext = next.key === p.key;
+              return (
+                <div
+                  key={p.key}
+                  className={`p-4 rounded-2xl border transition-all ${
+                    isNext
+                      ? "bg-[var(--gold-light)] border-[var(--gold)] shadow-md scale-[1.02]"
+                      : "bg-[var(--card)] border-[var(--border)]"
+                  }`}
+                >
+                  <p className={`text-sm font-medium mb-1 ${isNext ? "text-[var(--gold-dark)]" : "text-[var(--text-muted)]"}`}>
+                    {p.name}
+                  </p>
+                  <p className={`text-2xl font-bold ${isNext ? "text-[var(--primary-dark)]" : "text-[var(--foreground)]"}`}>
+                    {formatTimeArabic(data.timings[p.key])}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {adhanRinging && (
+        <div className="fixed bottom-4 left-4 right-4 max-w-md mx-auto bg-[var(--primary)] text-white rounded-2xl p-4 shadow-2xl flex items-center justify-between gap-3 z-50">
+          <div>
+            <p className="font-bold">حان الآن وقت صلاة {adhanRinging}</p>
+            <p className="text-xs opacity-90">الله أكبر الله أكبر...</p>
+          </div>
+          <button type="button" onClick={stopAdhan} className="bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg text-sm">
+            إيقاف
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

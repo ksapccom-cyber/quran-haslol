@@ -30,8 +30,8 @@ export const metadata: Metadata = {
   authors: [{ name: "محمد بن هشلول" }],
   keywords: ["القرآن", "مصحف المدينة", "تلاوة", "تجويد", "حفظ", "اختبارات"],
   icons: {
-    icon: "/quran123.png",
-    apple: "/quran123.png",
+    icon: "/icon-512.png",
+    apple: "/icon-192.png",
   },
   openGraph: {
     title: "القرآن الكريم - مصحف المدينة النبوية",
@@ -57,8 +57,8 @@ export default function RootLayout({
     <html lang="ar" dir="rtl" className={`${amiri.variable} ${scheherazade.variable}`} suppressHydrationWarning>
       <head>
         <link rel="manifest" href="/manifest.json" />
-        <link rel="icon" href="/quran123.png" type="image/png" />
-        <link rel="apple-touch-icon" href="/quran123.png" />
+        <link rel="icon" href="/icon-512.png" type="image/png" />
+        <link rel="apple-touch-icon" href="/icon-192.png" />
         <meta name="theme-color" content="#1b4332" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

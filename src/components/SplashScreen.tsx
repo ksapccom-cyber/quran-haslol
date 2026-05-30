@@ -40,7 +40,7 @@ export default function SplashScreen() {
 
       <div className="mt-4 text-center text-white/40 text-xs">
         <p>وقف لله تعالى</p>
-        <p className="mt-0.5">محمد بن هشلول ووالديه</p>
+        <p className="mt-0.5">محمد بن هشلول ووالديه ومن ساهم في تطويره ونشره</p>
       </div>
 
       <div className="mt-10">

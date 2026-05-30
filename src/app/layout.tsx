@@ -74,7 +74,7 @@ export default function RootLayout({
           <Navbar />
           <main className="flex-1">{children}</main>
           <footer className="text-center py-6 text-xs text-[var(--text-muted)] border-t border-[var(--border)] no-print">
-            <p>وقف لله تعالى عن العبد الفقير محمد بن هشلول ووالديه</p>
+            <p>وقف لله تعالى عن العبد الفقير محمد بن هشلول ووالديه ومن ساهم في تطويره ونشره</p>
             <p className="mt-1">نسخة مصحف المدينة النبوية - جميع الحقوق موقوفة لله تعالى</p>
             <p className="mt-2 flex items-center justify-center gap-3">
               <Link href="/about" className="text-[var(--primary)] font-medium hover:underline">

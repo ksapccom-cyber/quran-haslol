@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { reciters } from "@/lib/quran-api";
+import { useReadingFont } from "@/lib/fontScale";
 
 type VerseData = { number: number; globalNumber?: number; text: string; page: number; juz: number };
 
@@ -19,7 +20,7 @@ export default function RecitationPlayer({ surahId, surahName, verses }: Recitat
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [volume, setVolume] = useState(1);
-  const [fontSize, setFontSize] = useState(28);
+  const { size: fontSize, increase: increaseFont, decrease: decreaseFont, canIncrease, canDecrease } = useReadingFont();
   const [autoScroll, setAutoScroll] = useState(true);
   const [repeatCount, setRepeatCount] = useState(1);
   const [currentRepeat, setCurrentRepeat] = useState(0);
@@ -379,9 +380,9 @@ export default function RecitationPlayer({ surahId, surahName, verses }: Recitat
             </div>
 
             <div className="flex items-center gap-1">
-              <button onClick={() => setFontSize(Math.max(18, fontSize - 2))} className="w-7 h-7 rounded bg-[var(--card-hover)] text-xs text-[var(--foreground)] hover:opacity-80">أ-</button>
+              <button type="button" onClick={decreaseFont} disabled={!canDecrease} className="w-7 h-7 rounded bg-[var(--card-hover)] text-xs text-[var(--foreground)] hover:opacity-80 disabled:opacity-30" aria-label="تصغير الخط">أ-</button>
               <span className="text-xs text-[var(--text-muted)] w-6 text-center">{fontSize}</span>
-              <button onClick={() => setFontSize(Math.min(40, fontSize + 2))} className="w-7 h-7 rounded bg-[var(--card-hover)] text-xs text-[var(--foreground)] hover:opacity-80">أ+</button>
+              <button type="button" onClick={increaseFont} disabled={!canIncrease} className="w-7 h-7 rounded bg-[var(--card-hover)] text-base text-[var(--foreground)] hover:opacity-80 disabled:opacity-30" aria-label="تكبير الخط">أ+</button>
             </div>
           </div>
 

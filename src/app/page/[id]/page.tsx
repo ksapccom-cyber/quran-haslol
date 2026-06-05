@@ -12,6 +12,7 @@ import { toggleBookmark, isBookmarked } from "@/lib/bookmarks";
 import { markPageRead } from "@/lib/khatma";
 import { toggleMemorized, isPageMemorized } from "@/lib/hifz";
 import { shareVerse } from "@/lib/shareVerse";
+import { useReadingFont } from "@/lib/fontScale";
 
 type PageVerse = { surahId: number; verseNumber: number; text: string; juz: number; page: number };
 type ViewMode = "single" | "spread" | "scroll";
@@ -25,7 +26,7 @@ export default function PageView() {
 
   const [viewMode, setViewMode] = useState<ViewMode>("single");
   const [page, setPage] = useState(urlPage);
-  const [fontSize, setFontSize] = useState(22);
+  const { size: fontSize, increase: increaseFont, decrease: decreaseFont, canIncrease, canDecrease } = useReadingFont();
   const [selectedVerse, setSelectedVerse] = useState<PageVerse | null>(null);
   const [tafsir, setTafsir] = useState("");
   const [tafsirLoading, setTafsirLoading] = useState(false);
@@ -187,9 +188,9 @@ export default function PageView() {
             </svg>
             عرض
           </button>
-          <button type="button" onClick={() => setFontSize(Math.max(14, fontSize - 2))} className="w-7 h-7 rounded-lg bg-[var(--card-hover)] flex items-center justify-center text-xs text-[var(--foreground)] hover:opacity-80">أ-</button>
+          <button type="button" onClick={decreaseFont} disabled={!canDecrease} className="w-7 h-7 rounded-lg bg-[var(--card-hover)] flex items-center justify-center text-xs text-[var(--foreground)] hover:opacity-80 disabled:opacity-30" aria-label="تصغير الخط">أ-</button>
           <span className="text-xs text-[var(--text-muted)] w-6 text-center">{fontSize}</span>
-          <button type="button" onClick={() => setFontSize(Math.min(34, fontSize + 2))} className="w-7 h-7 rounded-lg bg-[var(--card-hover)] flex items-center justify-center text-xs text-[var(--foreground)] hover:opacity-80">أ+</button>
+          <button type="button" onClick={increaseFont} disabled={!canIncrease} className="w-7 h-7 rounded-lg bg-[var(--card-hover)] flex items-center justify-center text-base text-[var(--foreground)] hover:opacity-80 disabled:opacity-30" aria-label="تكبير الخط">أ+</button>
         </div>
       </div>
 

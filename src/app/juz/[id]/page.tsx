@@ -6,12 +6,13 @@ import { fetchJuz } from "@/lib/quran-api";
 import { useEffect, useState } from "react";
 import QuranText from "@/components/QuranText";
 import Link from "next/link";
+import { useReadingFont } from "@/lib/fontScale";
 
 function JuzContent({ juzId }: { juzId: number }) {
   const juz = juzs.find((j) => j.id === juzId);
   const [verses, setVerses] = useState<{ surahId: number; verseNumber: number; text: string; page: number }[] | null>(null);
   const [error, setError] = useState(false);
-  const [fontSize, setFontSize] = useState(28);
+  const { size: fontSize, increase: increaseFont, decrease: decreaseFont, canIncrease, canDecrease } = useReadingFont();
 
   useEffect(() => {
     if (!juz) return;
@@ -52,9 +53,9 @@ function JuzContent({ juzId }: { juzId: number }) {
       </div>
 
       <div className="mb-4 flex items-center gap-2 bg-[var(--card)] rounded-xl border border-[var(--border)] p-3 justify-center">
-        <button onClick={() => setFontSize(Math.max(16, fontSize - 2))} className="w-8 h-8 rounded-lg bg-[var(--card-hover)] flex items-center justify-center text-sm text-[var(--foreground)] hover:opacity-80">أ-</button>
+        <button type="button" onClick={decreaseFont} disabled={!canDecrease} className="w-8 h-8 rounded-lg bg-[var(--card-hover)] flex items-center justify-center text-sm text-[var(--foreground)] hover:opacity-80 disabled:opacity-30" aria-label="تصغير الخط">أ-</button>
         <span className="text-xs text-[var(--text-muted)] w-8 text-center">{fontSize}</span>
-        <button onClick={() => setFontSize(Math.min(48, fontSize + 2))} className="w-8 h-8 rounded-lg bg-[var(--card-hover)] flex items-center justify-center text-sm text-[var(--foreground)] hover:opacity-80">أ+</button>
+        <button type="button" onClick={increaseFont} disabled={!canIncrease} className="w-8 h-8 rounded-lg bg-[var(--card-hover)] flex items-center justify-center text-base text-[var(--foreground)] hover:opacity-80 disabled:opacity-30" aria-label="تكبير الخط">أ+</button>
       </div>
 
       {loading && (

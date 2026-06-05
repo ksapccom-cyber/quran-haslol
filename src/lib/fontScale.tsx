@@ -2,13 +2,14 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 
-const MIN = 14;
-const MAX = 24;
-const DEFAULT = 16;
-const STEP = 1;
-const KEY = "font_size_px";
+// حجم خط المصحف/التلاوة بالبكسل — يُحفظ ويُطبَّق على نص القرآن فقط (وليس تكبير الصفحة)
+const MIN = 16;
+const MAX = 48;
+const DEFAULT = 26;
+const STEP = 2;
+const KEY = "mushaf_font_px";
 
-interface FontScaleContextType {
+interface ReadingFontContextType {
   size: number;
   increase: () => void;
   decrease: () => void;
@@ -17,7 +18,7 @@ interface FontScaleContextType {
   canDecrease: boolean;
 }
 
-const FontScaleContext = createContext<FontScaleContextType>({
+const ReadingFontContext = createContext<ReadingFontContextType>({
   size: DEFAULT,
   increase: () => {},
   decrease: () => {},
@@ -26,27 +27,20 @@ const FontScaleContext = createContext<FontScaleContextType>({
   canDecrease: true,
 });
 
-function apply(size: number) {
-  document.documentElement.style.fontSize = `${size}px`;
-}
-
-export function FontScaleProvider({ children }: { children: React.ReactNode }) {
+export function ReadingFontProvider({ children }: { children: React.ReactNode }) {
   const [size, setSize] = useState<number>(DEFAULT);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    let initial = DEFAULT;
     try {
       const stored = parseInt(localStorage.getItem(KEY) || "");
-      if (!Number.isNaN(stored) && stored >= MIN && stored <= MAX) initial = stored;
+      if (!Number.isNaN(stored) && stored >= MIN && stored <= MAX) setSize(stored);
     } catch { /* silent */ }
-    setSize(initial);
     setMounted(true);
   }, []);
 
   useEffect(() => {
     if (!mounted) return;
-    apply(size);
     try { localStorage.setItem(KEY, String(size)); } catch { /* silent */ }
   }, [size, mounted]);
 
@@ -55,12 +49,12 @@ export function FontScaleProvider({ children }: { children: React.ReactNode }) {
   const reset = () => setSize(DEFAULT);
 
   return (
-    <FontScaleContext.Provider
+    <ReadingFontContext.Provider
       value={{ size, increase, decrease, reset, canIncrease: size < MAX, canDecrease: size > MIN }}
     >
       {children}
-    </FontScaleContext.Provider>
+    </ReadingFontContext.Provider>
   );
 }
 
-export const useFontScale = () => useContext(FontScaleContext);
+export const useReadingFont = () => useContext(ReadingFontContext);

@@ -161,7 +161,8 @@ export interface SearchMatch {
 export function normalizeArabic(text: string): string {
   return text
     .replace(/[ً-ٰٟۖ-ۭ]/g, "")
-    .replace(/[إأآ]/g, "ا")
+    .replace(/ـ/g, "") // التطويل
+    .replace(/[آأإٱ]/g, "ا") // كل أشكال الألف بما فيها ألف الوصل ٱ
     .replace(/ى/g, "ي")
     .replace(/ة/g, "ه")
     .replace(/ؤ/g, "و")
@@ -172,12 +173,12 @@ export function normalizeArabic(text: string): string {
 export async function searchQuran(query: string): Promise<SearchMatch[]> {
   const q = query.trim();
   if (!q) return [];
-  const cacheKey = `search_v3_${q}`;
+  const cacheKey = `search_v4_${q}`;
   const cached = getFromCache(cacheKey);
   if (cached) return cached as SearchMatch[];
 
   try {
-    const res = await fetch(`${API_BASE}/search/${encodeURIComponent(q)}/all/quran-uthmani`);
+    const res = await fetch(`${API_BASE}/search/${encodeURIComponent(q)}/all/quran-simple`);
     const json = await res.json();
     const matches: SearchMatch[] = (json.data?.matches || []).map((m: {
       surah: { number: number };
@@ -208,12 +209,14 @@ let fullQuranCache: SearchMatch[] | null = null;
 
 export async function loadFullQuran(): Promise<SearchMatch[]> {
   if (fullQuranCache) return fullQuranCache;
-  const cached = getFromCache("full_quran_v1");
+  // نسخة "simple" تستخدم الرسم الإملائي القياسي (ألف عادية بدل ألف الخنجرية/الوصل)
+  // مما يجعل البحث بكلمات مثل: الناس، مالك، الرحمن يعمل بشكل صحيح
+  const cached = getFromCache("full_quran_v2_simple");
   if (cached) {
     fullQuranCache = cached as SearchMatch[];
     return fullQuranCache;
   }
-  const res = await fetch(`${API_BASE}/quran/quran-uthmani`);
+  const res = await fetch(`${API_BASE}/quran/quran-simple`);
   if (!res.ok) throw new Error("failed to load full quran");
   const json = await res.json();
   if (!json?.data?.surahs) throw new Error("invalid full quran response");
@@ -230,7 +233,7 @@ export async function loadFullQuran(): Promise<SearchMatch[]> {
     }
   }
   fullQuranCache = verses;
-  setCache("full_quran_v1", verses);
+  setCache("full_quran_v2_simple", verses);
   return verses;
 }
 

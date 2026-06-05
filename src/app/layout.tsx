@@ -4,7 +4,7 @@ import { Amiri, Scheherazade_New } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import { ThemeProvider } from "@/lib/theme";
-import { FontScaleProvider } from "@/lib/fontScale";
+import { ReadingFontProvider } from "@/lib/fontScale";
 import { SplashScreenWrapper } from "@/components/SplashScreen";
 import VisitorCounter from "@/components/VisitorCounter";
 import PWAInstaller from "@/components/PWAInstaller";
@@ -65,12 +65,12 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="format-detection" content="telephone=no" />
         <script dangerouslySetInnerHTML={{
-          __html: `(function(){try{var t=localStorage.getItem("theme");if(t==="dark"||(t==="light"?false:window.matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.classList.add("dark");var f=parseInt(localStorage.getItem("font_size_px"));if(!isNaN(f)&&f>=14&&f<=24)document.documentElement.style.fontSize=f+"px"}catch(e){}})()`
+          __html: `(function(){try{var t=localStorage.getItem("theme");if(t==="dark"||(t==="light"?false:window.matchMedia("(prefers-color-scheme:dark)").matches))document.documentElement.classList.add("dark")}catch(e){}})()`
         }} />
       </head>
       <body className="min-h-screen flex flex-col">
         <ThemeProvider>
-          <FontScaleProvider>
+          <ReadingFontProvider>
           <SplashScreenWrapper />
           <PWAInstaller />
           <Navbar />
@@ -100,7 +100,7 @@ export default function RootLayout({
             </p>
             <VisitorCounter />
           </footer>
-          </FontScaleProvider>
+          </ReadingFontProvider>
         </ThemeProvider>
       </body>
     </html>

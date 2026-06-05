@@ -139,7 +139,7 @@ body {
 
 @media (max-width: 640px) {
   .quran-text {
-    font-size: 20px !important;
+    font-size: 1.25rem !important;
     line-height: 1.9;
   }
   .ayah-number {
@@ -151,7 +151,7 @@ body {
 
 @media (orientation: landscape) and (max-height: 500px) {
   .quran-text {
-    font-size: 18px !important;
+    font-size: 1.125rem !important;
     line-height: 1.7;
   }
   .surah-card {

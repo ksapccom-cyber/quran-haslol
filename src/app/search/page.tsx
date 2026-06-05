@@ -36,14 +36,17 @@ export default function SearchPage() {
     setSearching(true);
     setSearched(true);
     setPage(1);
+    setCounts(null);
     try {
-      const [matches, c] = await Promise.all([
-        mode === "fast" ? searchQuran(term) : searchDeep(term),
-        countOccurrences(term),
-      ]);
+      // النتائج أولاً وبشكل مستقل — حتى لو فشل العدّاد تبقى النتائج ظاهرة
+      let matches = mode === "fast" ? await searchQuran(term) : await searchDeep(term);
+      // لو لم يُرجع البحث السريع نتائج، جرّب البحث الشامل تلقائياً
+      if (matches.length === 0 && mode === "fast") {
+        matches = await searchDeep(term);
+      }
       const filtered = filterSurah > 0 ? matches.filter((m) => m.surahId === filterSurah) : matches;
       setResults(filtered);
-      setCounts(c);
+
       const updated = [term, ...history.filter((h) => h !== term)].slice(0, 8);
       setHistory(updated);
       try { localStorage.setItem("search_history", JSON.stringify(updated)); } catch { /* silent */ }
@@ -51,6 +54,14 @@ export default function SearchPage() {
       setResults([]);
     } finally {
       setSearching(false);
+    }
+
+    // العدّاد منفصل تماماً عن النتائج
+    try {
+      const c = await countOccurrences(term);
+      setCounts(c);
+    } catch {
+      setCounts(null);
     }
   }, [query, mode, filterSurah, history]);
 

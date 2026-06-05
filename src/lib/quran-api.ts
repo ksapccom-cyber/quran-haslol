@@ -214,7 +214,9 @@ export async function loadFullQuran(): Promise<SearchMatch[]> {
     return fullQuranCache;
   }
   const res = await fetch(`${API_BASE}/quran/quran-uthmani`);
+  if (!res.ok) throw new Error("failed to load full quran");
   const json = await res.json();
+  if (!json?.data?.surahs) throw new Error("invalid full quran response");
   const verses: SearchMatch[] = [];
   for (const sura of json.data.surahs) {
     for (const ayah of sura.ayahs) {
@@ -235,14 +237,33 @@ export async function loadFullQuran(): Promise<SearchMatch[]> {
 export async function searchDeep(query: string): Promise<SearchMatch[]> {
   const q = normalizeArabic(query.trim());
   if (!q) return [];
-  const all = await loadFullQuran();
-  return all.filter((v) => normalizeArabic(v.text).includes(q));
+  let all: SearchMatch[];
+  try {
+    all = await loadFullQuran();
+  } catch {
+    // الإنترنت أو تحميل المصحف الكامل تعذّر — نرجع لبحث الـ API كبديل
+    return searchQuran(query);
+  }
+  const matches = all.filter((v) => normalizeArabic(v.text).includes(q));
+  // لو لم يجد البحث الشامل شيئاً، جرّب بحث الـ API ككلمة كاملة
+  if (matches.length === 0) {
+    try {
+      const api = await searchQuran(query);
+      if (api.length > 0) return api;
+    } catch { /* تجاهل */ }
+  }
+  return matches;
 }
 
 export async function countOccurrences(query: string): Promise<{ verses: number; occurrences: number }> {
   const q = normalizeArabic(query.trim());
   if (!q) return { verses: 0, occurrences: 0 };
-  const all = await loadFullQuran();
+  let all: SearchMatch[];
+  try {
+    all = await loadFullQuran();
+  } catch {
+    return { verses: 0, occurrences: 0 };
+  }
   let verses = 0;
   let occurrences = 0;
   for (const v of all) {

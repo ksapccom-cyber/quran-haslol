@@ -2,8 +2,65 @@
 
 import { useState, useRef } from "react";
 import { getRandomTest } from "@/lib/hifdh";
-import { fetchSurah } from "@/lib/quran-api";
+import { normalizeArabic } from "@/lib/quran-api";
 import { surahs } from "@/data/surahs";
+
+// تطبيع قوي للمقارنة الصوتية: إزالة التشكيل والتطويل وتوحيد الحروف
+function normalizeForSpeech(text: string): string {
+  return normalizeArabic(text)
+    .replace(/ـ/g, "") // تطويل
+    .replace(/[^؀-ۿ\s]/g, "") // إبقاء العربية فقط
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// مسافة ليفنشتاين لقياس التشابه بين كلمتين منطوقتين
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const prev = new Array(n + 1);
+  const curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+function similarity(a: string, b: string): number {
+  if (!a && !b) return 1;
+  const max = Math.max(a.length, b.length);
+  if (max === 0) return 1;
+  return 1 - levenshtein(a, b) / max;
+}
+
+// هل نُطقت الكلمة الناقصة بشكل صحيح ضمن أيٍّ من البدائل المسموعة؟
+function isWordSpoken(blank: string, spokenVariants: string[]): boolean {
+  const target = normalizeForSpeech(blank);
+  if (!target) return false;
+  const targetTokens = target.split(" ").filter(Boolean);
+
+  for (const variant of spokenVariants) {
+    const spoken = normalizeForSpeech(variant);
+    if (!spoken) continue;
+    // تطابق مباشر للعبارة كاملة
+    if (spoken.includes(target)) return true;
+    const spokenTokens = spoken.split(" ").filter(Boolean);
+    // كل كلمة من الناقص يجب أن تُطابق كلمة منطوقة بدرجة تشابه عالية
+    const allMatched = targetTokens.every((t) =>
+      spokenTokens.some((s) => s === t || s.includes(t) || t.includes(s) || similarity(s, t) >= 0.7)
+    );
+    if (allMatched) return true;
+  }
+  return false;
+}
 
 interface TestItem {
   surah: number;
@@ -23,6 +80,7 @@ declare global {
 interface SpeechRecognition extends EventTarget {
   continuous: boolean;
   interimResults: boolean;
+  maxAlternatives: number;
   lang: string;
   start: () => void;
   stop: () => void;
@@ -65,6 +123,8 @@ export default function SpeechTest() {
   const [selectedSurah, setSelectedSurah] = useState(0);
   const [loading, setLoading] = useState(false);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const variantsRef = useRef<string[]>([]);
+  const evaluatedRef = useRef(false);
 
   const startTest = async () => {
     setLoading(true);
@@ -87,29 +147,48 @@ export default function SpeechTest() {
     }
 
     const recognition = new SpeechRecognition();
-    recognition.continuous = false;
+    // وضع متواصل أقرب لمواقع التلاوة مثل ترتيل: يلتقط التلاوة كاملة مع بدائل متعددة
+    recognition.continuous = true;
     recognition.interimResults = true;
+    recognition.maxAlternatives = 5;
     recognition.lang = "ar-SA";
 
+    variantsRef.current = [];
+    evaluatedRef.current = false;
+
     recognition.onresult = (event: SpeechRecognitionEvent) => {
-      const last = event.results.length - 1;
-      const transcript = event.results[last][0].transcript;
-      if (event.results[last].isFinal) {
-        setRecognizedText(transcript);
-        setRecording(false);
-        checkAnswers(transcript);
-      } else {
-        setRecognizedText(transcript + "...");
+      let interim = "";
+      const finals: string[] = [];
+      for (let r = 0; r < event.results.length; r++) {
+        const result = event.results[r];
+        if (result.isFinal) {
+          // اجمع كل البدائل المسموعة لزيادة دقة المطابقة
+          for (let a = 0; a < result.length; a++) {
+            const t = result[a].transcript;
+            if (t && !variantsRef.current.includes(t)) variantsRef.current.push(t);
+          }
+          finals.push(result[0].transcript);
+        } else {
+          interim += result[0].transcript;
+        }
       }
+      const display = (finals.join(" ") + " " + interim).trim();
+      if (display) setRecognizedText(display + (interim ? "..." : ""));
     };
 
-    recognition.onerror = () => {
+    recognition.onerror = (event: { error: string }) => {
       setRecording(false);
-      alert("حدث خطأ في التعرف على الصوت. حاول مرة أخرى.");
+      if (event.error !== "no-speech" && event.error !== "aborted") {
+        alert("حدث خطأ في التعرف على الصوت. تأكد من السماح بالميكروفون واستخدام Chrome أو Edge.");
+      }
     };
 
     recognition.onend = () => {
       setRecording(false);
+      if (!evaluatedRef.current) {
+        evaluatedRef.current = true;
+        checkAnswers(variantsRef.current);
+      }
     };
 
     recognitionRef.current = recognition;
@@ -125,15 +204,14 @@ export default function SpeechTest() {
     setRecording(false);
   };
 
-  const checkAnswers = (spoken: string) => {
+  const checkAnswers = (variants: string[]) => {
     const q = questions[currentQ];
-    const spokenClean = spoken.replace(/\s+/g, "").trim();
+    if (!q) return;
     const correct: boolean[] = [];
     const answers: string[] = [];
 
     for (const blank of q.blanks) {
-      const blankClean = blank.replace(/\s+/g, "");
-      const found = spokenClean.includes(blankClean);
+      const found = isWordSpoken(blank, variants);
       correct.push(found);
       answers.push(found ? blank : "");
     }
@@ -269,10 +347,15 @@ export default function SpeechTest() {
         <div className="text-center mb-6">
           <p className="text-sm text-[var(--text-muted)] mb-3">انطق الكلمة الناقصة بصوتك بوضوح</p>
           {recording ? (
-            <div className="flex items-center justify-center gap-3">
-              <div className="w-3 h-3 rounded-full bg-red-500 animate-pulse" />
-              <span className="text-sm text-[var(--text-muted)]">جاري الاستماع... تحدث الآن</span>
-              <button onClick={stopRecording} className="px-4 py-2 bg-gray-500 text-white rounded-lg text-sm">إيقاف</button>
+            <div className="flex flex-col items-center gap-3">
+              <div className="flex items-center justify-center gap-3">
+                <div className="w-3 h-3 rounded-full bg-red-500 animate-pulse" />
+                <span className="text-sm text-[var(--text-muted)]">جاري الاستماع... اقرأ بصوت واضح</span>
+                <button onClick={stopRecording} className="px-4 py-2 bg-[var(--primary)] text-white rounded-lg text-sm font-medium">تم، تحقّق</button>
+              </div>
+              {recognizedText && recognizedText !== "جاري الاستماع..." && (
+                <p className="quran-text text-lg bg-[var(--card-hover)] px-4 py-2 rounded-lg text-[var(--foreground)] max-w-full">{recognizedText}</p>
+              )}
             </div>
           ) : recognizedText ? (
             <div className="bg-[var(--gold-light)] p-3 rounded-lg">

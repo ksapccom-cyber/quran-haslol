@@ -56,19 +56,15 @@ function levenshtein(a: string, b: string): number {
   return prev[n];
 }
 
-function similarity(a: string, b: string): number {
-  if (!a && !b) return 1;
-  const max = Math.max(a.length, b.length);
-  if (max === 0) return 1;
-  return 1 - levenshtein(a, b) / max;
-}
-
-// هل تطابق كلمتان منطوقتان (بعد التطبيع)؟
+// مطابقة صارمة لقياس دقة التلاوة (إتقان): تطابق تام بعد التطبيع،
+// مع تسامح بحرف واحد فقط للكلمات الطويلة (لامتصاص أخطاء التعرّف الصوتي الطفيفة،
+// دون التساهل في أخطاء النطق الحقيقية مثل: إياك ← إياه)
 function wordsMatch(a: string, b: string): boolean {
   if (!a || !b) return false;
   if (a === b) return true;
-  if (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a))) return true;
-  return similarity(a, b) >= 0.75;
+  const len = Math.max(a.length, b.length);
+  if (len >= 7 && levenshtein(a, b) === 1) return true;
+  return false;
 }
 
 // تقييم التلاوة: لكل كلمة في الآية، هل نُطقت بشكل صحيح ضمن ما سُمع؟

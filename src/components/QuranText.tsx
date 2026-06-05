@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
 import { applyTajweedColors } from "@/lib/tajweed";
 
 interface QuranTextProps {
@@ -11,16 +10,7 @@ interface QuranTextProps {
 }
 
 export default function QuranText({ verses, showTajweed = false, fontSize = 28, showPageMarks = true }: QuranTextProps) {
-  const [isMobile, setIsMobile] = useState(false);
-
-  useEffect(() => {
-    setIsMobile(window.innerWidth < 640);
-    const handler = () => setIsMobile(window.innerWidth < 640);
-    window.addEventListener("resize", handler);
-    return () => window.removeEventListener("resize", handler);
-  }, []);
-
-  const effectiveFontSize = isMobile ? Math.min(fontSize, 22) : fontSize;
+  const effectiveFontSize = fontSize;
 
   const elements: React.ReactNode[] = [];
   let lastPage = 0;

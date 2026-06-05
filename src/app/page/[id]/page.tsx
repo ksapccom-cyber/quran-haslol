@@ -669,7 +669,7 @@ function PageContent({ pageNum, fontSize, onVerseClick, onReady }: {
             ))}
           </div>
         ) : (
-          <div className="quran-text leading-[2.3] text-justify mushaf-body" data-font-size={fontSize}>
+          <div className="quran-text leading-[2.3] text-justify mushaf-body" data-font-size={fontSize} style={{ fontSize: `${fontSize}px` }}>
             {verses.map((v, i) => {
               const surahChange = surahChanges.find((sc) => sc.index === i);
               const juzMarker = juzMarkers.find((j) => j.index === i);

@@ -1,9 +1,40 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { getRandomTest } from "@/lib/hifdh";
-import { normalizeArabic } from "@/lib/quran-api";
+import { normalizeArabic, fetchSurah } from "@/lib/quran-api";
 import { surahs } from "@/data/surahs";
+
+interface SavedTest {
+  id: string;
+  date: number;
+  surahId: number;
+  surahName: string;
+  fromVerse: number;
+  toVerse: number;
+  total: number;
+  correct: number;
+  percentage: number;
+  details: { surah: number; verse: number; partial: string; answers: string[]; correct: boolean[] }[];
+}
+
+const HISTORY_KEY = "speech_test_history";
+
+// توليد سؤال (فراغ) من نص آية: حذف كلمة مناسبة واستبدالها بفراغ
+function makeQuestion(surahId: number, verseNumber: number, text: string): TestItem | null {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return null;
+  const eligible: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (normalizeForSpeech(words[i]).length >= 3) eligible.push(i);
+  }
+  const pool = eligible.length > 0 ? eligible : words.map((_, i) => i);
+  const idx = pool[Math.floor(Math.random() * pool.length)];
+  const blank = words[idx];
+  const partialWords = [...words];
+  partialWords[idx] = "____";
+  return { surah: surahId, verse: verseNumber, partial: partialWords.join(" "), blanks: [blank], options: [] };
+}
 
 // تطبيع قوي للمقارنة الصوتية: إزالة التشكيل والتطويل وتوحيد الحروف
 function normalizeForSpeech(text: string): string {
@@ -121,22 +152,99 @@ export default function SpeechTest() {
   const [results, setResults] = useState<{ q: TestItem; answers: string[]; correct: boolean[] }[]>([]);
   const [count, setCount] = useState(5);
   const [selectedSurah, setSelectedSurah] = useState(0);
+  const [surahSearch, setSurahSearch] = useState("");
+  const [showSurahPicker, setShowSurahPicker] = useState(false);
+  const [fromVerse, setFromVerse] = useState(0);
+  const [toVerse, setToVerse] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [savedTests, setSavedTests] = useState<SavedTest[]>([]);
+  const [viewingSaved, setViewingSaved] = useState<SavedTest | null>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const variantsRef = useRef<string[]>([]);
   const evaluatedRef = useRef(false);
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEY);
+      if (raw) setSavedTests(JSON.parse(raw));
+    } catch { /* silent */ }
+  }, []);
+
+  const selectedSurahObj = surahs.find((s) => s.id === selectedSurah);
+  const filteredSurahs = surahSearch.trim()
+    ? surahs.filter((s) => s.name.includes(surahSearch.trim()) || s.transliteration.toLowerCase().includes(surahSearch.trim().toLowerCase()))
+    : surahs;
+
   const startTest = async () => {
     setLoading(true);
-    let items = getRandomTest(count);
-    if (selectedSurah > 0) {
-      items = items.filter((q) => q.surah === selectedSurah);
+    let items: TestItem[] = [];
+    try {
+      if (selectedSurah > 0) {
+        const data = await fetchSurah(selectedSurah);
+        let verses = data.verses;
+        const from = fromVerse > 0 ? fromVerse : 1;
+        const to = toVerse > 0 ? toVerse : verses.length;
+        verses = verses.filter((v) => v.number >= from && v.number <= to);
+        const chosen = [...verses].sort(() => Math.random() - 0.5).slice(0, count);
+        chosen.sort((a, b) => a.number - b.number);
+        items = chosen
+          .map((v) => makeQuestion(selectedSurah, v.number, v.text))
+          .filter((x): x is TestItem => x !== null);
+      } else {
+        items = getRandomTest(count);
+      }
+    } catch {
+      items = getRandomTest(count);
+    }
+    if (items.length === 0) {
+      setLoading(false);
+      alert("تعذر إنشاء أسئلة لهذا النطاق. جرّب سورة أخرى أو نطاق آيات مختلف.");
+      return;
     }
     setQuestions(items);
     setCurrentQ(0);
     setResults([]);
     setStep("test");
     setLoading(false);
+  };
+
+  const saveTest = (finalResults: { q: TestItem; answers: string[]; correct: boolean[] }[]) => {
+    if (finalResults.length === 0) return;
+    const total = finalResults.reduce((s, r) => s + r.correct.length, 0);
+    const correct = finalResults.reduce((s, r) => s + r.correct.filter(Boolean).length, 0);
+    const test: SavedTest = {
+      id: String(Date.now()),
+      date: Date.now(),
+      surahId: selectedSurah,
+      surahName: selectedSurahObj?.name || "سور متنوعة",
+      fromVerse,
+      toVerse,
+      total,
+      correct,
+      percentage: total > 0 ? Math.round((correct / total) * 100) : 0,
+      details: finalResults.map((r) => ({ surah: r.q.surah, verse: r.q.verse, partial: r.q.partial, answers: r.answers, correct: r.correct })),
+    };
+    setSavedTests((prev) => {
+      const next = [test, ...prev].slice(0, 30);
+      try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)); } catch { /* silent */ }
+      return next;
+    });
+  };
+
+  const deleteSaved = (id: string) => {
+    setSavedTests((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)); } catch { /* silent */ }
+      return next;
+    });
+  };
+
+  const formatDate = (ts: number) => {
+    try {
+      return new Date(ts).toLocaleString("ar-SA", { dateStyle: "medium", timeStyle: "short" });
+    } catch {
+      return "";
+    }
   };
 
   const startRecording = () => {
@@ -229,6 +337,7 @@ export default function SpeechTest() {
       setCurrentQ(currentQ + 1);
       setRecognizedText("");
     } else {
+      saveTest(results);
       setStep("result");
     }
   };
@@ -258,63 +367,190 @@ export default function SpeechTest() {
     );
   };
 
-  if (step === "setup") {
+  if (step === "result") {
     const totalBlanks = results.reduce((s, r) => s + r.correct.length, 0);
     const totalCorrect = results.reduce((s, r) => s + r.correct.filter(Boolean).length, 0);
     const percentage = totalBlanks > 0 ? Math.round((totalCorrect / totalBlanks) * 100) : 0;
 
     return (
       <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] p-8 text-center fade-in">
-        {results.length > 0 ? (
-          <>
-            <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4 ${
-              percentage >= 80 ? "bg-[var(--success)]/10 text-[var(--success)]" :
-              percentage >= 50 ? "bg-[var(--gold-light)] text-[var(--gold-dark)]" :
-              "bg-[var(--danger)]/10 text-[var(--danger)]"
-            }`}>
-              <svg className="w-10 h-10" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
-              </svg>
+        <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4 ${
+          percentage >= 80 ? "bg-[var(--success)]/10 text-[var(--success)]" :
+          percentage >= 50 ? "bg-[var(--gold-light)] text-[var(--gold-dark)]" :
+          "bg-[var(--danger)]/10 text-[var(--danger)]"
+        }`}>
+          <svg className="w-10 h-10" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
+          </svg>
+        </div>
+        <h2 className="text-2xl font-bold text-[var(--primary-dark)] mb-2">النتيجة</h2>
+        <p className="text-5xl font-bold text-[var(--primary)] mb-2">{totalCorrect}/{totalBlanks}</p>
+        <p className="text-[var(--text-muted)] mb-1">{percentage}% دقة</p>
+        <p className="text-xs text-[var(--success)] mb-6 inline-flex items-center gap-1">
+          <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M17 3H5c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z" /></svg>
+          تم حفظ الاختبار في سجلّك
+        </p>
+        <div className="text-right space-y-3 mb-6 max-h-60 overflow-y-auto">
+          {results.map((r, i) => (
+            <div key={i} className="p-3 bg-[var(--card-hover)] rounded-lg text-sm">
+              <p className="text-xs text-[var(--text-muted)] mb-1">سورة {surahs.find((s) => s.id === r.q.surah)?.name} آية {r.q.verse}</p>
+              <p className="quran-text text-lg">{renderPartial(r.q.partial, true, r.answers, r.correct)}</p>
             </div>
-            <h2 className="text-2xl font-bold text-[var(--primary-dark)] mb-2">النتيجة</h2>
-            <p className="text-5xl font-bold text-[var(--primary)] mb-2">{totalCorrect}/{totalBlanks}</p>
-            <p className="text-[var(--text-muted)] mb-6">{percentage}% دقة</p>
-            <div className="text-right space-y-3 mb-6 max-h-60 overflow-y-auto">
-              {results.map((r, i) => (
-                <div key={i} className="p-3 bg-[var(--card-hover)] rounded-lg text-sm">
-                  <p className="text-xs text-[var(--text-muted)] mb-1">سورة {surahs.find((s) => s.id === r.q.surah)?.name} آية {r.q.verse}</p>
-                  <p className="quran-text text-lg">{renderPartial(r.q.partial, true, r.answers, r.correct)}</p>
+          ))}
+        </div>
+        <button type="button" onClick={() => { setResults([]); setStep("setup"); }} className="px-8 py-3 bg-[var(--primary)] text-white rounded-xl font-medium hover:bg-[var(--primary-light)]">اختبار جديد</button>
+      </div>
+    );
+  }
+
+  if (step === "setup") {
+    return (
+      <div className="space-y-4 fade-in">
+        <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] p-6 md:p-8 text-center">
+          <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-[var(--primary)] to-[var(--primary-dark)] text-white flex items-center justify-center mx-auto mb-4 shadow-md">
+            <svg className="w-10 h-10" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M12 14a4 4 0 004-4V6a4 4 0 00-8 0v4a4 4 0 004 4zm5-4a5 5 0 01-10 0H5a7 7 0 0014 0h-2zM11 18.93V22h2v-3.07A8.001 8.001 0 0020 11h-2a6 6 0 01-12 0H4a8.001 8.001 0 007 7.93z" />
+            </svg>
+          </div>
+          <h2 className="text-2xl font-bold text-[var(--primary-dark)] mb-2">اختبار التلاوة بالصوت</h2>
+          <p className="text-[var(--text-muted)] mb-6">اختر سورة (أو سورة وآيات محددة)، وستظهر آيات بكلمات ناقصة تنطقها بصوتك.</p>
+
+          {/* اختيار السورة بالبحث */}
+          <div className="text-right mb-4">
+            <label className="text-sm text-[var(--foreground)] block mb-1">السورة:</label>
+            <button
+              type="button"
+              onClick={() => setShowSurahPicker((v) => !v)}
+              className="w-full flex items-center justify-between px-4 py-3 rounded-xl border border-[var(--border)] bg-[var(--card)] text-sm text-[var(--foreground)] hover:bg-[var(--card-hover)]"
+            >
+              <span>{selectedSurah > 0 ? `${selectedSurahObj?.id}. ${selectedSurahObj?.name}` : "جميع السور (عشوائي)"}</span>
+              <svg className="w-4 h-4 text-[var(--text-muted)]" fill="currentColor" viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" /></svg>
+            </button>
+
+            {showSurahPicker && (
+              <div className="mt-2 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 max-h-72 overflow-y-auto">
+                <input
+                  type="text"
+                  value={surahSearch}
+                  onChange={(e) => setSurahSearch(e.target.value)}
+                  placeholder="ابحث عن سورة بالاسم..."
+                  className="w-full px-3 py-2 mb-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => { setSelectedSurah(0); setFromVerse(0); setToVerse(0); setShowSurahPicker(false); setSurahSearch(""); }}
+                  className={`w-full text-right px-3 py-2 rounded-lg text-sm mb-1 ${selectedSurah === 0 ? "bg-[var(--primary)] text-white" : "hover:bg-[var(--gold-light)] text-[var(--foreground)]"}`}
+                >
+                  جميع السور (عشوائي)
+                </button>
+                <div className="grid grid-cols-2 gap-1">
+                  {filteredSurahs.map((s) => (
+                    <button
+                      type="button"
+                      key={s.id}
+                      onClick={() => { setSelectedSurah(s.id); setFromVerse(0); setToVerse(0); setShowSurahPicker(false); setSurahSearch(""); }}
+                      className={`px-3 py-2 rounded-lg text-sm text-right flex items-center gap-2 ${s.id === selectedSurah ? "bg-[var(--primary)] text-white" : "hover:bg-[var(--gold-light)] text-[var(--foreground)]"}`}
+                    >
+                      <span className={`shrink-0 w-6 h-6 rounded-full text-[10px] flex items-center justify-center ${s.id === selectedSurah ? "bg-white text-[var(--primary)]" : "bg-[var(--gold-light)] text-[var(--gold-dark)]"}`}>{s.id}</span>
+                      <span className="truncate">{s.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* نطاق الآيات عند اختيار سورة */}
+          {selectedSurah > 0 && selectedSurahObj && (
+            <div className="text-right mb-4">
+              <label className="text-sm text-[var(--foreground)] block mb-1">نطاق الآيات (اختياري — من {1} إلى {selectedSurahObj.totalVerses}):</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number" min={1} max={selectedSurahObj.totalVerses}
+                  value={fromVerse || ""}
+                  onChange={(e) => setFromVerse(Math.max(0, parseInt(e.target.value) || 0))}
+                  placeholder="من آية"
+                  className="flex-1 px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm text-[var(--foreground)]"
+                  aria-label="من آية"
+                />
+                <span className="text-[var(--text-muted)] text-sm">—</span>
+                <input
+                  type="number" min={1} max={selectedSurahObj.totalVerses}
+                  value={toVerse || ""}
+                  onChange={(e) => setToVerse(Math.max(0, parseInt(e.target.value) || 0))}
+                  placeholder="إلى آية"
+                  className="flex-1 px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-sm text-[var(--foreground)]"
+                  aria-label="إلى آية"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="text-right mb-6">
+            <label htmlFor="qCount" className="text-sm text-[var(--foreground)] block mb-1">عدد الأسئلة:</label>
+            <select id="qCount" value={count} onChange={(e) => setCount(parseInt(e.target.value))} className="px-3 py-2 border border-[var(--border)] rounded-lg text-sm bg-[var(--card)] text-[var(--foreground)]">
+              {[3, 5, 10, 15, 20].map((n) => (<option key={n} value={n}>{n}</option>))}
+            </select>
+          </div>
+
+          <button type="button" onClick={startTest} disabled={loading} className="px-8 py-3 bg-[var(--primary)] text-white rounded-xl font-medium hover:bg-[var(--primary-light)] disabled:opacity-50">
+            {loading ? "جاري التحميل..." : "ابدأ الاختبار"}
+          </button>
+        </div>
+
+        {/* الاختبارات المحفوظة */}
+        {savedTests.length > 0 && (
+          <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] p-4 md:p-6">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-[var(--primary-dark)] flex items-center gap-2">
+                <svg className="w-4 h-4 text-[var(--gold-dark)]" fill="currentColor" viewBox="0 0 24 24"><path d="M13 3a9 9 0 00-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0013 21a9 9 0 000-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z" /></svg>
+                الاختبارات المحفوظة ({savedTests.length})
+              </h3>
+            </div>
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {savedTests.map((t) => (
+                <div key={t.id} className="flex items-center gap-2 p-3 bg-[var(--card-hover)] rounded-lg">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-[var(--foreground)] truncate">{t.surahName}{t.fromVerse > 0 ? ` (${t.fromVerse}-${t.toVerse || "آخر"})` : ""}</p>
+                    <p className="text-[10px] text-[var(--text-muted)]">{formatDate(t.date)}</p>
+                  </div>
+                  <span className={`text-xs font-bold px-2 py-1 rounded-full ${t.percentage >= 80 ? "bg-[var(--success)]/15 text-[var(--success)]" : t.percentage >= 50 ? "bg-[var(--gold-light)] text-[var(--gold-dark)]" : "bg-[var(--danger)]/15 text-[var(--danger)]"}`}>
+                    {t.correct}/{t.total} • {t.percentage}%
+                  </span>
+                  <button type="button" onClick={() => setViewingSaved(t)} className="text-xs px-2 py-1 rounded-lg bg-[var(--card)] text-[var(--primary)] hover:bg-[var(--gold-light)]">عرض</button>
+                  <button type="button" onClick={() => deleteSaved(t.id)} className="w-7 h-7 rounded-lg bg-[var(--card)] text-[var(--text-muted)] hover:text-[var(--danger)] flex items-center justify-center" aria-label="حذف">
+                    <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" /></svg>
+                  </button>
                 </div>
               ))}
             </div>
-            <button onClick={() => { setResults([]); setStep("setup"); }} className="px-8 py-3 bg-[var(--primary)] text-white rounded-xl font-medium hover:bg-[var(--primary-light)]">اختبار جديد</button>
-          </>
-        ) : (
-          <>
-            <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-[var(--primary)] to-[var(--primary-dark)] text-white flex items-center justify-center mx-auto mb-4 shadow-md">
-              <svg className="w-10 h-10" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M12 14a4 4 0 004-4V6a4 4 0 00-8 0v4a4 4 0 004 4zm5-4a5 5 0 01-10 0H5a7 7 0 0014 0h-2zM11 18.93V22h2v-3.07A8.001 8.001 0 0020 11h-2a6 6 0 01-12 0H4a8.001 8.001 0 007 7.93z" />
-              </svg>
+          </div>
+        )}
+
+        {/* عارض اختبار محفوظ */}
+        {viewingSaved && (
+          <div className="fixed inset-0 bg-black/40 z-50 flex items-end md:items-center justify-center p-4" onClick={() => setViewingSaved(null)}>
+            <div className="bg-[var(--card)] rounded-2xl w-full max-w-lg max-h-[80vh] overflow-y-auto p-6 shadow-xl border border-[var(--border)]" onClick={(e) => e.stopPropagation()}>
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <p className="font-bold text-[var(--primary-dark)]">{viewingSaved.surahName}</p>
+                  <p className="text-xs text-[var(--text-muted)]">{formatDate(viewingSaved.date)} • {viewingSaved.correct}/{viewingSaved.total} ({viewingSaved.percentage}%)</p>
+                </div>
+                <button type="button" onClick={() => setViewingSaved(null)} className="text-[var(--text-muted)] hover:text-[var(--foreground)] w-8 h-8 rounded-full hover:bg-[var(--card-hover)] flex items-center justify-center" aria-label="إغلاق">
+                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
+                </button>
+              </div>
+              <div className="space-y-2">
+                {viewingSaved.details.map((d, i) => (
+                  <div key={i} className="p-3 bg-[var(--card-hover)] rounded-lg text-sm">
+                    <p className="text-xs text-[var(--text-muted)] mb-1">سورة {surahs.find((s) => s.id === d.surah)?.name} آية {d.verse}</p>
+                    <p className="quran-text text-lg">{renderPartial(d.partial, true, d.answers, d.correct)}</p>
+                  </div>
+                ))}
+              </div>
             </div>
-            <h2 className="text-2xl font-bold text-[var(--primary-dark)] mb-2">اختبار التلاوة بالصوت</h2>
-            <p className="text-[var(--text-muted)] mb-6">ستظهر آيات مع فراغات. اقرأ الكلمة الناقصة بصوتك عبر الميكروفون!</p>
-            <div className="mb-4">
-              <label className="text-sm text-[var(--foreground)] block mb-1">السورة:</label>
-              <select value={selectedSurah} onChange={(e) => setSelectedSurah(parseInt(e.target.value))} className="px-3 py-2 border border-[var(--border)] rounded-lg text-sm bg-[var(--card)] text-[var(--foreground)]">
-                <option value={0}>جميع السور</option>
-                {surahs.map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}
-              </select>
-            </div>
-            <div className="mb-6">
-              <label className="text-sm text-[var(--foreground)] block mb-1">عدد الأسئلة:</label>
-              <select value={count} onChange={(e) => setCount(parseInt(e.target.value))} className="px-3 py-2 border border-[var(--border)] rounded-lg text-sm bg-[var(--card)] text-[var(--foreground)]">
-                {[3, 5, 10].map((n) => (<option key={n} value={n}>{n}</option>))}
-              </select>
-            </div>
-            <button onClick={startTest} disabled={loading} className="px-8 py-3 bg-[var(--primary)] text-white rounded-xl font-medium hover:bg-[var(--primary-light)] disabled:opacity-50">
-              {loading ? "جاري التحميل..." : "ابدأ الاختبار"}
-            </button>
-          </>
+          </div>
         )}
       </div>
     );

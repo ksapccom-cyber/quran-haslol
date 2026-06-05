@@ -15,25 +15,16 @@ interface SavedTest {
   total: number;
   correct: number;
   percentage: number;
-  details: { surah: number; verse: number; partial: string; answers: string[]; correct: boolean[] }[];
+  details: { surah: number; verse: number; words: string[]; correct: boolean[]; percentage: number }[];
 }
 
 const HISTORY_KEY = "speech_test_history";
 
-// توليد سؤال (فراغ) من نص آية: حذف كلمة مناسبة واستبدالها بفراغ
+// سؤال تلاوة = آية كاملة تُعرض بالكامل ليتلوها المستخدم
 function makeQuestion(surahId: number, verseNumber: number, text: string): TestItem | null {
-  const words = text.trim().split(/\s+/).filter(Boolean);
-  if (words.length < 2) return null;
-  const eligible: number[] = [];
-  for (let i = 0; i < words.length; i++) {
-    if (normalizeForSpeech(words[i]).length >= 3) eligible.push(i);
-  }
-  const pool = eligible.length > 0 ? eligible : words.map((_, i) => i);
-  const idx = pool[Math.floor(Math.random() * pool.length)];
-  const blank = words[idx];
-  const partialWords = [...words];
-  partialWords[idx] = "____";
-  return { surah: surahId, verse: verseNumber, partial: partialWords.join(" "), blanks: [blank], options: [] };
+  const clean = text.trim();
+  if (clean.split(/\s+/).filter(Boolean).length < 1) return null;
+  return { surah: surahId, verse: verseNumber, text: clean };
 }
 
 // تطبيع قوي للمقارنة الصوتية: إزالة التشكيل والتطويل وتوحيد الحروف
@@ -72,33 +63,41 @@ function similarity(a: string, b: string): number {
   return 1 - levenshtein(a, b) / max;
 }
 
-// هل نُطقت الكلمة الناقصة بشكل صحيح ضمن أيٍّ من البدائل المسموعة؟
-function isWordSpoken(blank: string, spokenVariants: string[]): boolean {
-  const target = normalizeForSpeech(blank);
-  if (!target) return false;
-  const targetTokens = target.split(" ").filter(Boolean);
+// هل تطابق كلمتان منطوقتان (بعد التطبيع)؟
+function wordsMatch(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a))) return true;
+  return similarity(a, b) >= 0.75;
+}
 
-  for (const variant of spokenVariants) {
-    const spoken = normalizeForSpeech(variant);
-    if (!spoken) continue;
-    // تطابق مباشر للعبارة كاملة
-    if (spoken.includes(target)) return true;
-    const spokenTokens = spoken.split(" ").filter(Boolean);
-    // كل كلمة من الناقص يجب أن تُطابق كلمة منطوقة بدرجة تشابه عالية
-    const allMatched = targetTokens.every((t) =>
-      spokenTokens.some((s) => s === t || s.includes(t) || t.includes(s) || similarity(s, t) >= 0.7)
-    );
-    if (allMatched) return true;
+// تقييم التلاوة: لكل كلمة في الآية، هل نُطقت بشكل صحيح ضمن ما سُمع؟
+function gradeRecitation(expectedWords: string[], spokenVariants: string[]): boolean[] {
+  const spokenTokens: string[] = [];
+  for (const v of spokenVariants) {
+    for (const tok of normalizeForSpeech(v).split(" ")) {
+      if (tok) spokenTokens.push(tok);
+    }
   }
-  return false;
+  return expectedWords.map((w) => {
+    const ew = normalizeForSpeech(w);
+    if (!ew) return true; // كلمة بلا حروف عربية (رمز) تُحسب صحيحة
+    return spokenTokens.some((st) => wordsMatch(ew, st));
+  });
 }
 
 interface TestItem {
   surah: number;
   verse: number;
-  partial: string;
-  blanks: string[];
-  options: string[][];
+  text: string;
+}
+
+interface QResult {
+  q: TestItem;
+  words: string[];
+  correct: boolean[];
+  percentage: number;
+  spoken: string;
 }
 
 declare global {
@@ -149,7 +148,7 @@ export default function SpeechTest() {
   const [currentQ, setCurrentQ] = useState(0);
   const [recording, setRecording] = useState(false);
   const [recognizedText, setRecognizedText] = useState("");
-  const [results, setResults] = useState<{ q: TestItem; answers: string[]; correct: boolean[] }[]>([]);
+  const [results, setResults] = useState<QResult[]>([]);
   const [count, setCount] = useState(5);
   const [selectedSurah, setSelectedSurah] = useState(0);
   const [surahSearch, setSurahSearch] = useState("");
@@ -191,10 +190,10 @@ export default function SpeechTest() {
           .map((v) => makeQuestion(selectedSurah, v.number, v.text))
           .filter((x): x is TestItem => x !== null);
       } else {
-        items = getRandomTest(count);
+        items = getRandomTest(count).map((it) => ({ surah: it.surah, verse: it.verse, text: it.partial }));
       }
     } catch {
-      items = getRandomTest(count);
+      items = getRandomTest(count).map((it) => ({ surah: it.surah, verse: it.verse, text: it.partial }));
     }
     if (items.length === 0) {
       setLoading(false);
@@ -208,9 +207,9 @@ export default function SpeechTest() {
     setLoading(false);
   };
 
-  const saveTest = (finalResults: { q: TestItem; answers: string[]; correct: boolean[] }[]) => {
+  const saveTest = (finalResults: QResult[]) => {
     if (finalResults.length === 0) return;
-    const total = finalResults.reduce((s, r) => s + r.correct.length, 0);
+    const total = finalResults.reduce((s, r) => s + r.words.length, 0);
     const correct = finalResults.reduce((s, r) => s + r.correct.filter(Boolean).length, 0);
     const test: SavedTest = {
       id: String(Date.now()),
@@ -222,7 +221,7 @@ export default function SpeechTest() {
       total,
       correct,
       percentage: total > 0 ? Math.round((correct / total) * 100) : 0,
-      details: finalResults.map((r) => ({ surah: r.q.surah, verse: r.q.verse, partial: r.q.partial, answers: r.answers, correct: r.correct })),
+      details: finalResults.map((r) => ({ surah: r.q.surah, verse: r.q.verse, words: r.words, correct: r.correct, percentage: r.percentage })),
     };
     setSavedTests((prev) => {
       const next = [test, ...prev].slice(0, 30);
@@ -315,16 +314,12 @@ export default function SpeechTest() {
   const checkAnswers = (variants: string[]) => {
     const q = questions[currentQ];
     if (!q) return;
-    const correct: boolean[] = [];
-    const answers: string[] = [];
-
-    for (const blank of q.blanks) {
-      const found = isWordSpoken(blank, variants);
-      correct.push(found);
-      answers.push(found ? blank : "");
-    }
-
-    setResults((prev) => [...prev, { q, answers, correct }]);
+    const words = q.text.trim().split(/\s+/).filter(Boolean);
+    const correct = gradeRecitation(words, variants);
+    const correctCount = correct.filter(Boolean).length;
+    const percentage = words.length > 0 ? Math.round((correctCount / words.length) * 100) : 0;
+    const spoken = variants[0] || "";
+    setResults((prev) => [...prev, { q, words, correct, percentage, spoken }]);
   };
 
   const retry = () => {
@@ -342,38 +337,24 @@ export default function SpeechTest() {
     }
   };
 
-  const renderPartial = (partial: string, showAnswers?: boolean, answers?: string[], correct?: boolean[]) => {
-    if (!partial.includes("____")) {
-      return <span>{partial}</span>;
-    }
-    const parts = partial.split("____");
-    return (
-      <span>
-        {parts.map((part, i) => (
-          <span key={i}>
-            {part}
-            {i < parts.length - 1 && (
-              showAnswers && answers && correct && i < answers.length ? (
-                <span className={correct[i] ? "text-[var(--success)] font-bold" : "text-[var(--danger)] font-bold"}>
-                  {correct[i] ? answers[i] : `(${answers[i] || "____"})`}
-                </span>
-              ) : (
-                <span className="border-b-2 border-dotted border-gray-400 px-3 mx-1">____</span>
-              )
-            )}
-          </span>
-        ))}
-      </span>
-    );
-  };
+  // عرض الآية مع تلوين كل كلمة: أخضر صحيحة، أحمر خطأ/لم تُنطق
+  const renderGraded = (words: string[], correct: boolean[]) => (
+    <span>
+      {words.map((w, i) => (
+        <span key={i} className={correct[i] ? "text-[var(--success)]" : "text-[var(--danger)] underline decoration-wavy decoration-[var(--danger)]"}>
+          {w}{i < words.length - 1 ? " " : ""}
+        </span>
+      ))}
+    </span>
+  );
 
   if (step === "result") {
-    const totalBlanks = results.reduce((s, r) => s + r.correct.length, 0);
-    const totalCorrect = results.reduce((s, r) => s + r.correct.filter(Boolean).length, 0);
-    const percentage = totalBlanks > 0 ? Math.round((totalCorrect / totalBlanks) * 100) : 0;
+    const totalWords = results.reduce((s, r) => s + r.words.length, 0);
+    const correctWords = results.reduce((s, r) => s + r.correct.filter(Boolean).length, 0);
+    const percentage = totalWords > 0 ? Math.round((correctWords / totalWords) * 100) : 0;
 
     return (
-      <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] p-8 text-center fade-in">
+      <div className="bg-[var(--card)] rounded-2xl border border-[var(--border)] p-6 md:p-8 text-center fade-in">
         <div className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-4 ${
           percentage >= 80 ? "bg-[var(--success)]/10 text-[var(--success)]" :
           percentage >= 50 ? "bg-[var(--gold-light)] text-[var(--gold-dark)]" :
@@ -383,18 +364,25 @@ export default function SpeechTest() {
             <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
           </svg>
         </div>
-        <h2 className="text-2xl font-bold text-[var(--primary-dark)] mb-2">النتيجة</h2>
-        <p className="text-5xl font-bold text-[var(--primary)] mb-2">{totalCorrect}/{totalBlanks}</p>
-        <p className="text-[var(--text-muted)] mb-1">{percentage}% دقة</p>
+        <h2 className="text-2xl font-bold text-[var(--primary-dark)] mb-2">دقة التلاوة</h2>
+        <p className="text-5xl font-bold text-[var(--primary)] mb-1">{percentage}%</p>
+        <p className="text-[var(--text-muted)] mb-3">{correctWords} كلمة صحيحة من {totalWords}</p>
+        <div className="flex items-center justify-center gap-4 text-xs mb-1">
+          <span className="inline-flex items-center gap-1 text-[var(--success)]"><span className="w-3 h-3 rounded-full bg-[var(--success)]" /> صحيحة</span>
+          <span className="inline-flex items-center gap-1 text-[var(--danger)]"><span className="w-3 h-3 rounded-full bg-[var(--danger)]" /> خطأ / لم تُنطق</span>
+        </div>
         <p className="text-xs text-[var(--success)] mb-6 inline-flex items-center gap-1">
           <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M17 3H5c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z" /></svg>
           تم حفظ الاختبار في سجلّك
         </p>
-        <div className="text-right space-y-3 mb-6 max-h-60 overflow-y-auto">
+        <div className="text-right space-y-3 mb-6 max-h-72 overflow-y-auto">
           {results.map((r, i) => (
             <div key={i} className="p-3 bg-[var(--card-hover)] rounded-lg text-sm">
-              <p className="text-xs text-[var(--text-muted)] mb-1">سورة {surahs.find((s) => s.id === r.q.surah)?.name} آية {r.q.verse}</p>
-              <p className="quran-text text-lg">{renderPartial(r.q.partial, true, r.answers, r.correct)}</p>
+              <div className="flex items-center justify-between mb-1">
+                <p className="text-xs text-[var(--text-muted)]">سورة {surahs.find((s) => s.id === r.q.surah)?.name} آية {r.q.verse}</p>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${r.percentage >= 80 ? "bg-[var(--success)]/15 text-[var(--success)]" : r.percentage >= 50 ? "bg-[var(--gold-light)] text-[var(--gold-dark)]" : "bg-[var(--danger)]/15 text-[var(--danger)]"}`}>{r.percentage}%</span>
+              </div>
+              <p className="quran-text text-xl leading-loose">{renderGraded(r.words, r.correct)}</p>
             </div>
           ))}
         </div>
@@ -413,7 +401,7 @@ export default function SpeechTest() {
             </svg>
           </div>
           <h2 className="text-2xl font-bold text-[var(--primary-dark)] mb-2">اختبار التلاوة بالصوت</h2>
-          <p className="text-[var(--text-muted)] mb-6">اختر سورة (أو سورة وآيات محددة)، وستظهر آيات بكلمات ناقصة تنطقها بصوتك.</p>
+          <p className="text-[var(--text-muted)] mb-6">اختر سورة (أو سورة وآيات محددة)، تُعرض الآيات كاملة لتتلوها بصوتك، ثم نقيس دقة تلاوتك ونلوّن الكلمات الصحيحة بالأخضر والخطأ بالأحمر.</p>
 
           {/* اختيار السورة بالبحث */}
           <div className="text-right mb-4">
@@ -544,8 +532,11 @@ export default function SpeechTest() {
               <div className="space-y-2">
                 {viewingSaved.details.map((d, i) => (
                   <div key={i} className="p-3 bg-[var(--card-hover)] rounded-lg text-sm">
-                    <p className="text-xs text-[var(--text-muted)] mb-1">سورة {surahs.find((s) => s.id === d.surah)?.name} آية {d.verse}</p>
-                    <p className="quran-text text-lg">{renderPartial(d.partial, true, d.answers, d.correct)}</p>
+                    <div className="flex items-center justify-between mb-1">
+                      <p className="text-xs text-[var(--text-muted)]">سورة {surahs.find((s) => s.id === d.surah)?.name} آية {d.verse}</p>
+                      <span className="text-[10px] font-bold text-[var(--text-muted)]">{d.percentage}%</span>
+                    </div>
+                    <p className="quran-text text-xl leading-loose">{renderGraded(d.words, d.correct)}</p>
                   </div>
                 ))}
               </div>
@@ -573,15 +564,15 @@ export default function SpeechTest() {
         <div className="bg-[var(--primary)] h-1.5 rounded-full transition-all" style={{ width: `${((currentQ + 1) / questions.length) * 100}%` }} />
       </div>
 
-      <div className="quran-text text-3xl text-center mb-6 p-6 bg-[var(--gold-light)] rounded-xl leading-[2.5]">
+      <div className="quran-text text-2xl md:text-3xl text-center mb-6 p-6 bg-[var(--gold-light)] rounded-xl leading-[2.5]">
         {hasResult
-          ? renderPartial(q.partial, true, lastResult.answers, lastResult.correct)
-          : renderPartial(q.partial)}
+          ? renderGraded(lastResult.words, lastResult.correct)
+          : <span>{q.text}</span>}
       </div>
 
       {!hasResult && (
         <div className="text-center mb-6">
-          <p className="text-sm text-[var(--text-muted)] mb-3">انطق الكلمة الناقصة بصوتك بوضوح</p>
+          <p className="text-sm text-[var(--text-muted)] mb-3">اقرأ الآية كاملةً بصوتك، ثم اضغط «تم» لقياس دقة تلاوتك</p>
           {recording ? (
             <div className="flex flex-col items-center gap-3">
               <div className="flex items-center justify-center gap-3">
@@ -609,23 +600,21 @@ export default function SpeechTest() {
 
       {hasResult && (
         <div className="text-center mb-4">
-          <div className="flex items-center justify-center gap-4 mb-4">
-            {lastResult.correct.map((c, i) => (
-              <span key={i} className={`text-sm px-3 py-1 rounded-full inline-flex items-center gap-1 ${c ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>
-                <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
-                  {c ? (
-                    <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z" />
-                  ) : (
-                    <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-                  )}
-                </svg>
-                {c ? lastResult.answers[i] : q.blanks[i]}
-              </span>
-            ))}
+          <div className="mb-3">
+            <p className={`text-3xl font-bold ${lastResult.percentage >= 80 ? "text-[var(--success)]" : lastResult.percentage >= 50 ? "text-[var(--gold-dark)]" : "text-[var(--danger)]"}`}>
+              {lastResult.percentage}%
+            </p>
+            <p className="text-xs text-[var(--text-muted)]">
+              {lastResult.correct.filter(Boolean).length} كلمة صحيحة من {lastResult.words.length}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-4 text-xs mb-4">
+            <span className="inline-flex items-center gap-1 text-[var(--success)]"><span className="w-3 h-3 rounded-full bg-[var(--success)]" /> صحيحة</span>
+            <span className="inline-flex items-center gap-1 text-[var(--danger)]"><span className="w-3 h-3 rounded-full bg-[var(--danger)]" /> خطأ / لم تُنطق</span>
           </div>
           <div className="flex justify-center gap-3">
-            <button onClick={retry} className="px-4 py-2 text-sm text-[var(--text-muted)] hover:text-[var(--foreground)]">إعادة التلاوة</button>
-            <button onClick={nextQuestion} className="px-6 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:bg-[var(--primary-light)]">
+            <button type="button" onClick={retry} className="px-4 py-2 text-sm text-[var(--text-muted)] hover:text-[var(--foreground)]">إعادة التلاوة</button>
+            <button type="button" onClick={nextQuestion} className="px-6 py-2 bg-[var(--primary)] text-white rounded-lg text-sm hover:bg-[var(--primary-light)]">
               {currentQ < questions.length - 1 ? "التالي ←" : "عرض النتيجة"}
             </button>
           </div>

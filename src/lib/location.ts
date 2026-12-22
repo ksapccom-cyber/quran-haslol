@@ -13,6 +13,7 @@ const STORAGE_KEY = "user_location_v1";
 export function saveLocation(loc: UserLocation): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(loc));
+    window.dispatchEvent(new Event("adhan-location-changed"));
   } catch {
     /* silent */
   }

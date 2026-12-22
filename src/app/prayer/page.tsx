@@ -12,8 +12,12 @@ import {
   getAdhanPrefs,
   saveAdhanPrefs,
   AdhanPrefs,
+  getPrayerMethod,
+  savePrayerMethod,
 } from "@/lib/prayer";
+import { isOneSignalConfigured, requestOneSignalPermission, scheduleTodayPushes } from "@/lib/onesignal";
 import { detectLocation, UserLocation, saveLocation, clearLocation } from "@/lib/location";
+import { adhanBenefits } from "@/data/benefits";
 
 export default function PrayerPage() {
   const [loc, setLoc] = useState<UserLocation | null>(null);
@@ -26,15 +30,20 @@ export default function PrayerPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [showManualEntry, setShowManualEntry] = useState(false);
   const [cityInput, setCityInput] = useState("");
-  const [adhanRinging, setAdhanRinging] = useState<string | null>(null);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [testing, setTesting] = useState(false);
   const adhanRef = useRef<HTMLAudioElement | null>(null);
-  const lastTriggeredRef = useRef<string>("");
 
   useEffect(() => {
     setPrefs(getAdhanPrefs());
+    setMethod(getPrayerMethod());
   }, []);
+
+  // جدولة إشعارات أذان اليوم في OneSignal (تصل حتى لو أُغلق التطبيق) — بلا تكرار داخلياً
+  useEffect(() => {
+    if (!data || !prefs.notifications) return;
+    scheduleTodayPushes(data.timings, data.meta.timezone, method).catch(() => { /* silent */ });
+  }, [data, prefs.notifications, method]);
 
   const loadData = useCallback(async (location: UserLocation, m: number) => {
     setLoading(true);
@@ -66,16 +75,8 @@ export default function PrayerPage() {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => {
-    if (!data) return;
-    const next = nextPrayer(data.timings);
-    if (!next) return;
-    const todayKey = `${new Date().toDateString()}-${next.key}`;
-    if (next.in === 0 && lastTriggeredRef.current !== todayKey) {
-      lastTriggeredRef.current = todayKey;
-      triggerAdhan(next.name);
-    }
-  }, [now, data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // الأذان التلقائي العام يعمل الآن في كل الصفحات عبر مكوّن AdhanAuto في التخطيط
+  // (كان هنا شرط next.in === 0 لا يتحقق أبداً فلا يؤذَّن إطلاقاً). هنا زر التجربة فقط.
 
   // Reuse a single audio element so that once it is "unlocked" by a user
   // gesture (the test button), later automatic playback at prayer time is
@@ -86,32 +87,6 @@ export default function PrayerPage() {
       adhanRef.current.preload = "auto";
     }
     return adhanRef.current;
-  };
-
-  const triggerAdhan = (prayerName: string) => {
-    setAdhanRinging(prayerName);
-    if (prefs.notifications && "Notification" in window && Notification.permission === "granted") {
-      new Notification("حان وقت الصلاة", { body: `حان الآن وقت صلاة ${prayerName}` });
-    }
-    const voice = adhanVoices.find((v) => v.id === prefs.sound);
-    // Silent mode or "بدون أذان" => show the banner/notification only.
-    if (prefs.silentMode || !voice || !voice.url) return;
-    const a = getAudioEl();
-    a.src = voice.url;
-    a.currentTime = 0;
-    a.onended = () => setAdhanRinging(null);
-    a.play().catch(() => {
-      /* autoplay blocked until the user taps "تجربة الأذان" once */
-    });
-  };
-
-  const stopAdhan = () => {
-    const a = adhanRef.current;
-    if (a) {
-      a.pause();
-      a.currentTime = 0;
-    }
-    setAdhanRinging(null);
   };
 
   // Plays the selected adhan immediately on a user tap. This both lets the user
@@ -188,6 +163,15 @@ export default function PrayerPage() {
   };
 
   const requestNotifications = async () => {
+    // أولوية OneSignal (يصل حتى لو أُغلق التطبيق)، وإلا إذن إشعارات المتصفح المحلي
+    if (isOneSignalConfigured()) {
+      const granted = await requestOneSignalPermission();
+      updatePrefs({ notifications: granted });
+      if (granted && data) {
+        scheduleTodayPushes(data.timings, data.meta.timezone, method).catch(() => { /* silent */ });
+      }
+      return;
+    }
     if (!("Notification" in window)) return;
     const perm = await Notification.requestPermission();
     updatePrefs({ notifications: perm === "granted" });
@@ -283,6 +267,7 @@ export default function PrayerPage() {
               onChange={(e) => {
                 const m = parseInt(e.target.value);
                 setMethod(m);
+                savePrayerMethod(m);
                 if (loc) loadData(loc, m);
               }}
               className="w-full px-3 py-2 border border-[var(--border)] rounded-lg text-sm bg-[var(--card)] text-[var(--foreground)]"
@@ -324,8 +309,13 @@ export default function PrayerPage() {
               <span className="text-xs text-[var(--success)] font-medium">تم تفعيل الصوت، سيؤذّن تلقائياً في وقته</span>
             )}
           </div>
-          <div className="text-xs text-[var(--text-muted)] bg-[var(--card-hover)] p-2 rounded">
-            لتشغيل الأذان تلقائياً عند دخول الوقت، يتطلب المتصفح نقرة واحدة أولاً — اضغط «تجربة الأذان وتفعيل الصوت» مرة واحدة وأبقِ الصفحة مفتوحة.
+          <div className="text-xs text-[var(--text-muted)] bg-[var(--card-hover)] p-2 rounded leading-relaxed">
+            الأذان التلقائي يعمل في <strong>جميع صفحات التطبيق</strong> بصوت المؤذن المختار أعلاه عند دخول وقت كل صلاة (الفجر والظهر والعصر والمغرب والعشاء)، ما دام التطبيق مفتوحاً في المقدمة — وأبقِ الشاشة مضيئة حتى سماع الأذان. على آيفون قد يطلب المتصفح نقرة لتشغيل الصوت أول مرة — اضغط «تجربة الأذان» مرة واحدة، أو زر «تشغيل الأذان» في شريط التنبيه.
+            {isOneSignalConfigured() ? (
+              <span className="block mt-1">إشعارات OneSignal مفعّلة: ستصلك إشعارات دخول وقت الصلاة حتى لو أُغلق التطبيق (على آيفون يلزم تثبيت التطبيق على الشاشة الرئيسية أولاً ثم السماح بالإشعارات).</span>
+            ) : (
+              <span className="block mt-1">لتصلك الإشعارات حتى لو أُغلق التطبيق يلزم ربط OneSignal (مفتاح التطبيق في إعدادات النشر) — حتى يُربط، الإشعارات والسماح أعلاه يعملان ما دام التطبيق مفتوحاً.</span>
+            )}
           </div>
           <label className="flex items-center gap-2 text-sm cursor-pointer">
             <input
@@ -397,17 +387,21 @@ export default function PrayerPage() {
         </>
       )}
 
-      {adhanRinging && (
-        <div className="fixed bottom-4 left-4 right-4 max-w-md mx-auto bg-[var(--primary)] text-white rounded-2xl p-4 shadow-2xl flex items-center justify-between gap-3 z-50">
-          <div>
-            <p className="font-bold">حان الآن وقت صلاة {adhanRinging}</p>
-            <p className="text-xs opacity-90">الله أكبر الله أكبر...</p>
-          </div>
-          <button type="button" onClick={stopAdhan} className="bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg text-sm">
-            إيقاف
-          </button>
+      <section className="mt-10">
+        <h2 className="text-2xl font-bold text-[var(--primary-dark)] mb-4 text-center">فوائد الأذان والصلاة في وقتها</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {adhanBenefits.map((b) => (
+            <article key={b.title} className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4">
+              <h3 className="font-bold text-[var(--primary-dark)] mb-1.5">{b.title}</h3>
+              <p className="text-sm text-[var(--foreground)] leading-relaxed mb-2">{b.text}</p>
+              <p className="text-[11px] text-[var(--gold-dark)] font-medium">{b.source}</p>
+            </article>
+          ))}
         </div>
-      )}
+        <p className="text-[10px] text-[var(--text-muted)] text-center mt-3">
+          المصادر: صحيح البخاري وصحيح مسلم وسنن الترمذي وأبو داود (sunnah.com)
+        </p>
+      </section>
     </div>
   );
 }

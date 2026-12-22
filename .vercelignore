@@ -1,0 +1,15 @@
+# Excluded from Vercel deployment upload (keeps deploy under 100MB)
+node_modules/
+.next/
+.git/
+Quran_Hungface/
+.opencode/
+backend/
+opencode.json
+opencode.jsonc
+start.ps1
+*.zip
+*.pem
+*.keystore
+.env.local
+tsconfig.tsbuildinfo

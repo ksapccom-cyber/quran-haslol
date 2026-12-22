@@ -1,12 +1,15 @@
-const VERSION = "v3";
+// v4: إزالة "/" من precache — تخزين HTML التنقل عند التثبيت كان يسبب صفحة
+// فارغة لا تفتح على آيفون (HTML قديم يشير لملفات JS محذوفة بعد النشر)
+const VERSION = "v5";
 const STATIC_CACHE = `quran-static-${VERSION}`;
 const RUNTIME_CACHE = `quran-runtime-${VERSION}`;
 const AUDIO_CACHE = `quran-audio-${VERSION}`;
 
 const PRECACHE = [
-  "/",
   "/manifest.json",
   "/quran123.png",
+  "/icon-192.png",
+  "/icon-512.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -28,11 +31,11 @@ self.addEventListener("activate", (event) => {
 });
 
 function isAudio(url) {
-  return /\.mp3($|\?)/i.test(url) || url.includes("cdn.islamic.network/quran/audio") || url.includes("everyayah.com");
+  return /\.mp3($|\?)/i.test(url) || url.includes("cdn.islamic.network/quran/audio") || url.includes("everyayah.com") || url.includes("islamcan.com/audio");
 }
 
 function isQuranApi(url) {
-  return url.includes("api.alquran.cloud") || url.includes("quranenc.com");
+  return url.includes("api.alquran.cloud") || url.includes("quranenc.com") || url.includes("api.aladhan.com");
 }
 
 function isNextAsset(url) {
@@ -47,7 +50,7 @@ self.addEventListener("fetch", (event) => {
   if (isAudio(url)) {
     event.respondWith(
       caches.open(AUDIO_CACHE).then(async (cache) => {
-        const cached = await cache.match(req);
+        const cached = await cache.match(req, { ignoreVary: true });
         if (cached) return cached;
         try {
           const res = await fetch(req);
@@ -57,6 +60,38 @@ self.addEventListener("fetch", (event) => {
           return cached || Response.error();
         }
       })
+    );
+    return;
+  }
+
+  // التنقل بين الصفحات: الشبكة أولاً، والنسخة المخزنة احتياطياً عند انقطاع النت فقط
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(STATIC_CACHE).then((cache) => cache.put("/", clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match("/").then((r) => r || Response.error()))
+    );
+    return;
+  }
+
+  // مواقيت الصلاة: الشبكة حصراً أولاً — تقديم مواقيت مخزنة قديمة كان يؤذّن بوقت خاطئ/لا يؤذّن
+  if (url.includes("api.aladhan.com")) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(RUNTIME_CACHE).then((cache) => cache.put(req, clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((r) => r || Response.error()))
     );
     return;
   }
@@ -71,13 +106,6 @@ self.addEventListener("fetch", (event) => {
         }).catch(() => cached);
         return cached || fetchPromise;
       })
-    );
-    return;
-  }
-
-  if (req.mode === "navigate") {
-    event.respondWith(
-      fetch(req).catch(() => caches.match("/").then((r) => r || Response.error()))
     );
     return;
   }

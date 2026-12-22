@@ -2,29 +2,65 @@
 
 import { useState, useEffect, useCallback } from "react";
 
+function safeSessionGet(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSessionSet(key: string, value: string) {
+  try {
+    sessionStorage.setItem(key, value);
+  } catch {
+    /* تجاهل: وضع التصفح الخاص في iOS قد يمنع التخزين */
+  }
+}
+
 export default function SplashScreen() {
-  const [show, setShow] = useState(true);
+  // نبدأ مخفية دائماً: المحتوى مرئي فوراً حتى قبل اكتمال التحميل،
+  // ولا تظهر الشاشة إلا بعد التأكد في العميل أنها لم تُعرض في هذه الجلسة.
+  // هذا يمنع تعليق التطبيق على شاشة البداية في آيفون عند بطء التحميل أو فشل JS.
+  const [show, setShow] = useState(false);
+  const [fading, setFading] = useState(false);
+
+  const hide = useCallback(() => {
+    setFading(true);
+    setTimeout(() => setShow(false), 300);
+    safeSessionSet("splash_shown", "1");
+  }, []);
 
   useEffect(() => {
-    const shown = sessionStorage.getItem("splash_shown");
-    if (shown) {
-      setShow(false);
-      return;
-    }
-    const timer = setTimeout(() => {
-      setShow(false);
-      sessionStorage.setItem("splash_shown", "1");
-    }, 2000);
-    return () => clearTimeout(timer);
-  }, []);
+    if (safeSessionGet("splash_shown")) return;
+    setShow(true);
+    // إخفاء سريع + مؤقت أمان إجباري (الأنيميشن CSS وحده يخفيها حتى بلا JS)
+    const timer = setTimeout(hide, 1600);
+    const failsafe = setTimeout(() => setShow(false), 3000);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(failsafe);
+    };
+  }, [hide]);
+
+  // ملاحظة: لا نقفل تمرير body هنا أبداً — قفل التمرير قد يعلق ويعطّل السكرول في iOS.
 
   if (!show) return null;
 
   return (
-    <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center" style={{
-      background: "linear-gradient(160deg, #1b4332 0%, #2d6a4f 40%, #40916c 100%)",
-      direction: "rtl",
-    }}>
+    <div
+      className={`fixed inset-0 z-[9999] flex flex-col items-center justify-center splash-autohide ${fading ? "splash-fade" : ""}`}
+      style={{
+        background: "linear-gradient(160deg, #1b4332 0%, #2d6a4f 40%, #40916c 100%)",
+        direction: "rtl",
+        height: "100dvh",
+        paddingTop: "env(safe-area-inset-top)",
+        paddingBottom: "env(safe-area-inset-bottom)",
+        touchAction: "none",
+        overscrollBehavior: "none",
+      }}
+      onClick={hide}
+    >
       <div className="relative mb-8">
         <div className="w-28 h-28 rounded-2xl bg-white/10 backdrop-blur flex items-center justify-center shadow-2xl border border-white/20 overflow-hidden">
           <img src="/quran123.png" alt="القرآن الكريم" className="w-full h-full object-cover" />
@@ -49,6 +85,14 @@ export default function SplashScreen() {
           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
         </svg>
       </div>
+
+      <button
+        type="button"
+        onClick={hide}
+        className="mt-8 text-white/60 text-xs underline underline-offset-4"
+      >
+        اضغط للتخطي
+      </button>
     </div>
   );
 }

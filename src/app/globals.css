@@ -61,11 +61,46 @@
 }
 
 html, body {
+  /* clip بدل hidden: لا ينشئ حاوية تمرير جديدة فيكسر sticky وسكرول iOS، ويمنع التمرير الأفقي */
   overflow-x: hidden;
+  overflow-x: clip;
   width: 100%;
   min-height: 100vh;
   min-height: -webkit-fill-available;
   transition: background-color 0.3s, color 0.3s;
+  /* iOS Safari: منع الارتداد الذي يكشف المحتوى تحت الشريط العلوي */
+  overscroll-behavior-y: none;
+}
+
+/* كل حاويات التمرير الداخلية في التطبيق: سحب مضمون بالإصبع على الجوال
+   وعجلة الفأرة على الدسكتوب، دون أن يسحب الصفحة خلفها */
+.overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
+/* iOS الحديث: استخدام ارتفاع العرض الديناميكي بدل 100vh الثابت
+   (100vh على الآيفون يشمل شريط العنوان فيسبب تغطية المحتوى) */
+@supports (height: 100dvh) {
+  html, body {
+    min-height: 100dvh;
+  }
+  .min-h-screen {
+    min-height: 100dvh;
+  }
+}
+
+/* المنطقة الآمنة للآيفون (النوتش + زر الهوم) */
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+/* الشريط العلوي الثابت: يبدأ بعد النوتش بدل أن يغطي المحتوى */
+.sticky-safe-top {
+  top: env(safe-area-inset-top);
 }
 
 body {
@@ -111,6 +146,19 @@ body {
   padding: 0 4px;
 }
 
+@keyframes trackPulse {
+  0%, 100% { background-color: rgba(201, 169, 110, 0.25); }
+  50% { background-color: rgba(201, 169, 110, 0.55); }
+}
+
+/* وسم التتبع الحي: آخر كلمة طوبِقت أثناء التلاوة */
+.tracking-cursor {
+  border-radius: 6px;
+  padding: 0 3px;
+  animation: trackPulse 1.2s ease-in-out infinite;
+  box-shadow: 0 0 0 2px rgba(201, 169, 110, 0.5);
+}
+
 @keyframes splashFade {
   from { opacity: 1; }
   to { opacity: 0; }
@@ -118,6 +166,23 @@ body {
 
 .splash-fade {
   animation: splashFade 0.3s ease-out forwards;
+}
+
+/* إخفاء تلقائي قسري لشاشة البداية: حتى لو علّق الجافاسكربت على الآيفون
+   تختفي الشاشة وتمرّر النقرات بعد ~2.8 ثانية ولا تعيق فتح التطبيق أبداً */
+@keyframes splashAutoHide {
+  0%, 85% { opacity: 1; visibility: visible; }
+  100% { opacity: 0; visibility: hidden; pointer-events: none; }
+}
+.splash-autohide {
+  animation: splashAutoHide 2.8s ease-out forwards;
+}
+
+/* آيفون: حقول بإطار أصغر من 16px تسبب قفزة تكبير عند اللمس — توحيد 16px على الجوال */
+@media (max-width: 768px) {
+  input, textarea, select {
+    font-size: 16px;
+  }
 }
 
 @keyframes fadeIn {

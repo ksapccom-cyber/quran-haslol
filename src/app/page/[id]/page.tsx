@@ -259,7 +259,7 @@ export default function PageView() {
         <>
           <div
             ref={containerRef}
-            className={`relative flex gap-0 rounded-xl overflow-hidden select-none ${animDir ? "pointer-events-none" : ""}`}
+            className={`relative flex gap-0 rounded-xl overflow-hidden select-none touch-pan-y ${animDir ? "pointer-events-none" : ""}`}
             style={{ minHeight: "70vh" }}
           >
             <div

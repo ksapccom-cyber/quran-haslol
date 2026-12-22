@@ -53,7 +53,7 @@ export default function Navbar() {
   };
 
   return (
-    <nav className="sticky top-0 z-50 backdrop-blur border-b border-[var(--border)] no-print" style={{ background: "var(--navbar-bg)" }}>
+    <nav className="sticky top-0 z-50 backdrop-blur border-b border-[var(--border)] no-print pt-safe" style={{ background: "var(--navbar-bg)" }}>
       <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
         <Link href="/" className="flex items-center gap-2 shrink-0">
           <img src="/quran123.png" alt="القرآن الكريم" className="w-10 h-10 rounded-lg object-cover" />
@@ -130,7 +130,7 @@ export default function Navbar() {
       </div>
 
       {mobileOpen && (
-        <div className="md:hidden border-b border-[var(--border)] px-4 py-2 space-y-1" style={{ background: "var(--navbar-bg)" }}>
+        <div className="md:hidden border-b border-[var(--border)] px-4 py-2 space-y-1 overflow-y-auto max-h-[calc(100dvh-5rem)]" style={{ background: "var(--navbar-bg)" }}>
           {navItems.map((item) => (
             <Link
               key={item.href}

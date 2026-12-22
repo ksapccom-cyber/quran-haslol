@@ -1,0 +1,75 @@
+import { NextRequest, NextResponse } from "next/server";
+
+export const runtime = "nodejs";
+export const maxDuration = 30;
+
+interface ScheduleItem {
+  name: string;
+  at: string;
+}
+
+/**
+ * جدولة إشعارات أذان اليوم في OneSignal لجهاز واحد بعينه (playerId المُرسل من المتصفح
+ * بعد اشتراكه). الإشعار المُجدول يصل حتى لو أُغلق التطبيق — لكنه صوت تنبيه النظام القصير،
+ * والأذان الصوتي الكامل يبقى وظيفة المشغّل المحلي داخل التطبيق المفتوح.
+ * يتطلب على الخادم: ONESIGNAL_API_KEY وNEXT_PUBLIC_ONESIGNAL_APP_ID في متغيرات Vercel.
+ */
+export async function POST(req: NextRequest) {
+  const apiKey = process.env.ONESIGNAL_API_KEY || "";
+  const appId = process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID || process.env.ONESIGNAL_APP_ID || "";
+  if (!apiKey || !appId) {
+    return NextResponse.json({ configured: false, scheduled: 0 }, { status: 503 });
+  }
+
+  let body: { playerId?: unknown; items?: unknown };
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "invalid-json" }, { status: 400 });
+  }
+
+  const playerId = typeof body.playerId === "string" ? body.playerId.trim() : "";
+  if (!playerId || playerId.length < 10 || playerId.length > 80) {
+    return NextResponse.json({ error: "invalid-player" }, { status: 400 });
+  }
+
+  const rawItems = Array.isArray(body.items) ? (body.items as ScheduleItem[]) : [];
+  const now = Date.now();
+  const items = rawItems
+    .filter((i) => i && typeof i.name === "string" && typeof i.at === "string")
+    .map((i) => ({ name: i.name.slice(0, 40), at: i.at, t: new Date(i.at).getTime() }))
+    .filter((i) => Number.isFinite(i.t) && i.t > now + 20000 && i.t < now + 25 * 3600 * 1000)
+    .slice(0, 6);
+
+  if (items.length === 0) {
+    return NextResponse.json({ configured: true, scheduled: 0 });
+  }
+
+  let scheduled = 0;
+  for (const item of items) {
+    try {
+      const res = await fetch("https://api.onesignal.com/notifications", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          Authorization: `Key ${apiKey}`,
+        },
+        body: JSON.stringify({
+          app_id: appId,
+          target_channel: "push",
+          include_player_ids: [playerId],
+          headings: { ar: "حان وقت الصلاة", en: "Prayer time" },
+          contents: { ar: `حان الآن وقت صلاة ${item.name} — الله أكبر`, en: `It is now time for ${item.name} prayer` },
+          url: "https://quran-haslol.vercel.app/prayer",
+          send_after: item.at,
+          ttl: 900,
+        }),
+      });
+      if (res.ok) scheduled++;
+    } catch {
+      /* تابع البقية */
+    }
+  }
+
+  return NextResponse.json({ configured: true, scheduled });
+}

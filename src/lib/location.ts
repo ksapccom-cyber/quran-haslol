@@ -68,21 +68,70 @@ export async function reverseGeocode(lat: number, lng: number): Promise<{ city: 
   }
 }
 
-export async function ipFallbackLocation(): Promise<UserLocation | null> {
+/**
+ * تحديد الموقع عبر عنوان IP من عدة مزوّدين بالتوازي.
+ * المزوّد الواحد (ipapi.co) له حد معدّل صارم ويفشل كثيراً — وكان فشله يعني
+ * عدم تحميل المواقيت إطلاقاً، وبالتالي لا أذان ولا إشعارات. الآن أول نجاح يفوز.
+ */
+async function tryIpProvider(url: string, map: (j: Record<string, unknown>) => UserLocation | null): Promise<UserLocation | null> {
   try {
-    const res = await fetch("https://ipapi.co/json/");
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(timer);
     if (!res.ok) return null;
-    const json = await res.json();
-    return {
-      latitude: json.latitude,
-      longitude: json.longitude,
-      city: json.city || "",
-      country: json.country_name || "",
-      timezone: json.timezone,
-    };
+    const j = (await res.json()) as Record<string, unknown>;
+    return map(j);
   } catch {
     return null;
   }
+}
+
+export async function ipFallbackLocation(): Promise<UserLocation | null> {
+  const num = (v: unknown): number => (typeof v === "number" ? v : parseFloat(String(v ?? "")));
+  const providers: Array<Promise<UserLocation | null>> = [
+    tryIpProvider("https://ipapi.co/json/", (j) => {
+      const lat = num(j.latitude);
+      const lng = num(j.longitude);
+      if (!isFinite(lat) || !isFinite(lng)) return null;
+      return { latitude: lat, longitude: lng, city: (j.city as string) || "", country: (j.country_name as string) || "", timezone: (j.timezone as string) || undefined };
+    }),
+    tryIpProvider("https://ipwho.is/", (j) => {
+      if (j.success === false) return null;
+      const lat = num(j.latitude);
+      const lng = num(j.longitude);
+      if (!isFinite(lat) || !isFinite(lng)) return null;
+      const tz = (j.timezone as { id?: string })?.id;
+      return { latitude: lat, longitude: lng, city: (j.city as string) || "", country: (j.country as string) || "", timezone: tz || undefined };
+    }),
+    tryIpProvider("https://freeipapi.com/api/json/", (j) => {
+      const lat = num(j.latitude);
+      const lng = num(j.longitude);
+      if (!isFinite(lat) || !isFinite(lng)) return null;
+      return { latitude: lat, longitude: lng, city: (j.cityName as string) || "", country: (j.countryName as string) || "", timezone: (j.timeZone as string) || undefined };
+    }),
+  ];
+  // أول مزوّد ينجح يفوز، والبقية تُهمَل
+  try {
+    return await Promise.any(providers);
+  } catch {
+    return null; // فشل الجميع
+  }
+}
+
+/**
+ * الموقع المحفوظ، وإلا فيُحاول تحديده عبر IP ويُحفَظ فوراً حتى لا تتكرر المحاولة.
+ * تُستخدمها صفح المواقيت ومحرك الأذان معاً حتى لا يختلفا في مصدر المواقيت.
+ */
+export async function resolveLocation(): Promise<UserLocation | null> {
+  const saved = getSavedLocation();
+  if (saved) return saved;
+  const ip = await ipFallbackLocation();
+  if (ip) {
+    saveLocation(ip);
+    return ip;
+  }
+  return null;
 }
 
 export async function detectLocation(): Promise<UserLocation> {

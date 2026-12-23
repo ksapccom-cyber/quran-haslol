@@ -11,7 +11,8 @@ import {
   getPrayerMethod,
   AdhanPrefs,
 } from "@/lib/prayer";
-import { getSavedLocation, ipFallbackLocation } from "@/lib/location";
+import { resolveLocation } from "@/lib/location";
+import { isOneSignalConfigured, scheduleTodayPushes } from "@/lib/onesignal";
 
 /**
  * الأذان التلقائي العام: يعمل في كل صفحات التطبيق ما دام مفتوحاً في المقدمة.
@@ -124,19 +125,29 @@ export default function AdhanAuto() {
   // تحميل المواقيت (مع التحديث عند تغيّر اليوم أو حفظ موقع جديد في صفحة المواقيت)
   useEffect(() => {
     let cancelled = false;
+    let attempt = 0;
     const load = async (force = false) => {
       const todayKey = nowInTimezone(timezoneRef.current).dateKey;
       if (!force && fetchedForRef.current === todayKey && timingsRef.current) return;
       try {
-        const loc = getSavedLocation() ?? (await ipFallbackLocation());
+        // موقع محفوظ، وإلا يُحدد عبر عدة مزوّدي IP ويُحفَظ (سابقاً كان فشل المزوّد
+        // الوحيد يُلغي الأذان كلياً بلا أي أثر)
+        const loc = await resolveLocation();
         if (!loc || cancelled) return;
         const res = await fetchPrayerTimes(loc.latitude, loc.longitude, getPrayerMethod());
         if (cancelled) return;
         timingsRef.current = res.timings;
         timezoneRef.current = res.meta?.timezone;
         fetchedForRef.current = nowInTimezone(timezoneRef.current).dateKey;
+        attempt = 0;
+        // جدولة إشعارات أذان اليوم في OneSignal بلا اعتماد على فتح صفحة المواقيت
+        if (isOneSignalConfigured() && getAdhanPrefs().notifications) {
+          scheduleTodayPushes(res.timings, res.meta?.timezone || "UTC", getPrayerMethod()).catch(() => { /* silent */ });
+        }
       } catch {
-        /* بلا اتصال: يُعاد المحاولة في الفحص التالي */
+        // فشل (شبكة/خدمة): إعادة محاولة سريعة حتى لا يمرّ وقت الصلاة بلا مواقيت
+        attempt++;
+        if (!cancelled && attempt < 6) setTimeout(() => load(true), 2000 * attempt);
       }
     };
     load(true);
@@ -144,7 +155,8 @@ export default function AdhanAuto() {
     const onLoc = () => load(true);
     window.addEventListener("focus", onFocus);
     window.addEventListener("adhan-location-changed", onLoc);
-    const iv = setInterval(() => load(false), 60_000);
+    // كل 20 ثانية: أسرع من دقيقة حتى لا تُفوَّت نافذة الأذان قصيرة المدى
+    const iv = setInterval(() => load(false), 20_000);
     return () => {
       cancelled = true;
       window.removeEventListener("focus", onFocus);
@@ -155,7 +167,7 @@ export default function AdhanAuto() {
 
   // فحص دخول الوقت كل ثانية بنافذة سماح 15 دقيقة (لا الدقيقة الصارمة)
   useEffect(() => {
-    const iv = setInterval(() => {
+    const iv = setInterval(async () => {
       const timings = timingsRef.current;
       if (!timings) return;
       const due = duePrayerWindow(timings, timezoneRef.current, 15);
@@ -173,8 +185,25 @@ export default function AdhanAuto() {
       setNeedsTap(false);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
       hideTimerRef.current = setTimeout(() => setRinging(null), 15 * 60 * 1000);
+      // إشعار محلي. مهم جداً: على iOS المثبَّت `new Notification()` يرمي
+      // "Illegal constructor"، وكان الرمي يوقف الدالة قبل تشغيل الأذان فيبقى كل شيء صامتاً.
+      // لذلك نُجرِّب أولاً عبر عامل الخدمة، ثم البناء المباشر، وكله داخل try/catch.
       if (p.notifications && "Notification" in window && Notification.permission === "granted") {
-        new Notification("حان وقت الصلاة", { body: `حان الآن وقت صلاة ${due.name} — الله أكبر` });
+        const payload = { body: `حان الآن وقت صلاة ${due.name} — الله أكبر`, tag: `adhan_${due.key}`, requireInteraction: false };
+        try {
+          const reg = await navigator.serviceWorker?.getRegistration();
+          if (reg) {
+            await reg.showNotification("حان وقت الصلاة", payload);
+          } else {
+            new Notification("حان وقت الصلاة", payload);
+          }
+        } catch {
+          try {
+            new Notification("حان وقت الصلاة", payload);
+          } catch {
+            /* لا يمكن إصدار إشعار: لا نمنع الأذان الصوتي */
+          }
+        }
       }
       if (p.silentMode || p.sound === "off") return;
       const voice = adhanVoices.find((v) => v.id === p.sound);

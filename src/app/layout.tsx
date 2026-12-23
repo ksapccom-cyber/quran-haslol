@@ -5,7 +5,6 @@ import "./globals.css";
 import Navbar from "@/components/Navbar";
 import { ThemeProvider } from "@/lib/theme";
 import { ReadingFontProvider } from "@/lib/fontScale";
-import { SplashScreenWrapper } from "@/components/SplashScreen";
 import AdhanAuto from "@/components/AdhanAuto";
 import OneSignalInit from "@/components/OneSignalInit";
 import VisitorCounter from "@/components/VisitorCounter";
@@ -75,7 +74,6 @@ export default function RootLayout({
       <body className="min-h-screen flex flex-col">
         <ThemeProvider>
           <ReadingFontProvider>
-          <SplashScreenWrapper />
           <AdhanAuto />
           <OneSignalInit />
           <PWAInstaller />

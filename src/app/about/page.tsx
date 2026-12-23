@@ -40,7 +40,7 @@ export default function AboutPage() {
         <section className="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-6">
           <h2 className="text-xl font-bold text-[var(--primary)] mb-3">الوقف</h2>
           <p>
-            وقف لله تعالى عن العبد الفقير محمد بن هشلول ووالديه ومن ساهم في تطويره ونشره. نسخة مصحف المدينة النبوية -
+            وقف لله تعالى عن العبد الفقير ومن ساهم في تطويره ونشره. نسخة مصحف المدينة النبوية -
             جميع الحقوق موقوفة لله تعالى.
           </p>
         </section>

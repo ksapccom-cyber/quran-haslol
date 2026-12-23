@@ -5,6 +5,7 @@ export const maxDuration = 30;
 
 interface ScheduleItem {
   name: string;
+  key?: string;
   at: string;
 }
 
@@ -37,7 +38,12 @@ export async function POST(req: NextRequest) {
   const now = Date.now();
   const items = rawItems
     .filter((i) => i && typeof i.name === "string" && typeof i.at === "string")
-    .map((i) => ({ name: i.name.slice(0, 40), at: i.at, t: new Date(i.at).getTime() }))
+    .map((i) => ({
+      name: i.name.slice(0, 40),
+      key: typeof i.key === "string" ? i.key.slice(0, 20) : "",
+      at: i.at,
+      t: new Date(i.at).getTime(),
+    }))
     .filter((i) => Number.isFinite(i.t) && i.t > now + 20000 && i.t < now + 25 * 3600 * 1000)
     .slice(0, 6);
 
@@ -59,8 +65,11 @@ export async function POST(req: NextRequest) {
           target_channel: "push",
           include_player_ids: [playerId],
           headings: { ar: "حان وقت الصلاة", en: "Prayer time" },
-          contents: { ar: `حان الآن وقت صلاة ${item.name} — الله أكبر`, en: `It is now time for ${item.name} prayer` },
-          url: "https://quran-haslol.vercel.app/prayer",
+          contents: {
+            ar: `حان الآن وقت صلاة ${item.name} — اضغط هنا لسماع الأذان الكامل بصوت المؤذن`,
+            en: `It is now time for ${item.name} — tap to hear the full adhan`,
+          },
+          url: `https://quran-haslol.vercel.app/prayer?adhan=${encodeURIComponent(item.key || "auto")}`,
           send_after: item.at,
           ttl: 900,
         }),

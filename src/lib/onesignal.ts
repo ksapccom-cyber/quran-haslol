@@ -168,7 +168,7 @@ export async function scheduleTodayPushes(
       const raw = timings[p.key];
       const hhmm = raw.split(":").map((x) => (x.trim().split(/\s+/)[0] || "00").replace(/[^0-9]/g, "").padStart(2, "0").slice(0, 2)).join(":");
       const at = zonedTimeToUTCISO(dateKey, hhmm, timezone);
-      return { name: p.name, at };
+      return { name: p.name, key: p.key, at };
     })
     .filter((i) => {
       const t = new Date(i.at).getTime();

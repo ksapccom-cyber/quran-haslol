@@ -7,6 +7,7 @@ import {
   duePrayerWindow,
   nowInTimezone,
   adhanVoices,
+  adhanPrayers,
   getAdhanPrefs,
   getPrayerMethod,
   AdhanPrefs,
@@ -121,6 +122,37 @@ export default function AdhanAuto() {
       wakeLockRef.current = null;
     };
   }, []);
+
+  // فتح التطبيق من إشعار أذان (?adhan=Fajr) → يُسمَع الأذان كاملاً فوراً مهما كان الوقت.
+  // هذا يجعل الضغط على الإشعار دائماً يُطلق الأذان، لا يعتمد على نافذة الـ15 دقيقة.
+  useEffect(() => {
+    let params: URLSearchParams;
+    try {
+      params = new URLSearchParams(window.location.search);
+    } catch {
+      return;
+    }
+    const from = params.get("adhan");
+    if (!from) return;
+    // نزيل المعامل حتى لا يتكرر عند تحديث الصفحة
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("adhan");
+      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    } catch { /* silent */ }
+
+    const p = getAdhanPrefs();
+    setPrefs(p);
+    if (p.silentMode || p.sound === "off") return;
+    const voice = adhanVoices.find((v) => v.id === p.sound);
+    if (!voice?.url) return;
+    const named = adhanPrayers.find((x) => x.key === from);
+    setRinging(named?.name || "الصلاة");
+    setNeedsTap(false);
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = setTimeout(() => setRinging(null), 15 * 60 * 1000);
+    playAdhan(voice.url);
+  }, [playAdhan]);
 
   // تحميل المواقيت (مع التحديث عند تغيّر اليوم أو حفظ موقع جديد في صفحة المواقيت)
   useEffect(() => {

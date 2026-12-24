@@ -9,11 +9,11 @@ workflows:
     name: القرآن الكريم — بناء ونشر iOS
     max_build_duration: 60
     instance_type: mac_mini_m2
-    integrations:
-      # أنشئ هذا الربط من Codemagic: Teams -> Integrations -> App Store Connect
-      # وأدخل Issuer ID + Key ID + ملف .p8 (لا تضع أي سر في هذا الملف)
-      app_store_connect: Quran_AppStore
     environment:
+      # نهج المتغيّرات (من درس Capacitor SPM): يُغني عن إنشاء Integration من واجهة
+      # Codemagic، فيُجهَّز كله بالـ API. الأسماء الثلاثة يقرؤها Codemagic تلقائياً.
+      groups:
+        - appstore
       vars:
         BUNDLE_ID: "com.ksapc.quranhaslol"
         APPLE_TEAM_ID: "AK944MTQK9"
@@ -42,6 +42,18 @@ workflows:
       - name: مزامنة Capacitor مع مشروع iOS
         script: npx cap sync ios
 
+      - name: تعديل Info.plist (أوصاف الأذونات + إعفاء التشفير)
+        script: |
+          set -e
+          PLIST=ios/App/App/Info.plist
+          # كل إذن نظام يُستخدم فعلياً يحتاج Usage Description — وإلا يرفضه آبل بصمت
+          plutil -replace NSLocationWhenInUseUsageDescription -string "لتحديد اتجاه القبلة وأوقات الصلاة في موقعك" "$PLIST"
+          plutil -replace NSMicrophoneUsageDescription -string "لاختبار التلاوة وقياس إتقانك" "$PLIST"
+          plutil -replace NSSpeechRecognitionUsageDescription -string "للتعرف على تلاوتك وتصحيحها" "$PLIST"
+          plutil -replace ITSAppUsesNonExemptEncryption -bool false "$PLIST"
+          echo "── Info.plist بعد التعديل ──"
+          plutil -p "$PLIST"
+
       - name: إصلاح مسارات Package.swift (ويندوز يكتب شرطات معكوسة)
         script: |
           set -e
@@ -51,6 +63,34 @@ workflows:
             echo "── Package.swift بعد الإصلاح ──"
             cat ios/App/CapApp-SPM/Package.swift
           fi
+
+      - name: تحرير مساحة الشهادات (آبل يسمح بشهادتَي توزيع فقط)
+        script: |
+          set +e
+          app-store-connect certificates list --json > /tmp/certs.json 2>/dev/null || echo "[]" > /tmp/certs.json
+          python3 -c "
+          import json, subprocess
+          try:
+              certs = json.load(open('/tmp/certs.json'))
+          except Exception:
+              certs = []
+          for c in certs:
+              ct = c.get('attributes', {}).get('certificateType', '')
+              # لا تفلتر بـ IOS_DISTRIBUTION — الشهادات الحديثة نوعها DISTRIBUTION الموحّد
+              if 'DISTRIBUTION' in ct.upper():
+                  print('حذف شهادة:', c['id'], ct)
+                  subprocess.run(['app-store-connect','certificates','delete',c['id'],'--ignore-not-found'])
+          "
+          exit 0
+
+      - name: تشخيص (ما يراه المفتاح فعلاً)
+        script: |
+          set +e
+          echo "=== Bundle IDs ==="
+          app-store-connect bundle-ids list || true
+          echo "=== Certificates ==="
+          app-store-connect certificates list --json || true
+          exit 0
 
       - name: تهيئة مخطّط Xcode
         script: |
@@ -114,8 +154,11 @@ workflows:
 
     publishing:
       app_store_connect:
-        auth: integration
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
         # نرفع إلى TestFlight فقط — الإرسال لمراجعة App Store يتم يدوياً بعد تجهيز صفحة المتجر
+        # (ذكر release_type هنا يسبب خطأ تحقق كما تنبّه وصفة النشر)
         submit_to_testflight: true
       email:
         recipients:

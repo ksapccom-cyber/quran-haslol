@@ -50,5 +50,11 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>لتحديد اتجاه القبلة وأوقات الصلاة في موقعك</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>لاختبار التلاوة وقياس إتقانك</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>للتعرف على تلاوتك وتصحيحها</string>
 </dict>
 </plist>

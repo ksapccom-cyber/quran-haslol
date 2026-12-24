@@ -56,6 +56,10 @@ Quran_Hungface/
 ون سنغل.txt
 *.secret.txt
 
+# اختزان مؤقت لبناء الجوال (scripts/build-mobile.mjs)
+.api-stash-mobile/
+out/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

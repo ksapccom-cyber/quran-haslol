@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
+// BUILD_MODE=mobile ← تصدير ثابت (output: export) لتغليفه في تطبيق Capacitor.
+// الوضع الافتراضي (ويب) يبقى كما هو مع مسارات API عاملة على Vercel.
+const isMobileExport = process.env.BUILD_MODE === "mobile";
+
 const nextConfig: NextConfig = {
+  ...(isMobileExport ? { output: "export" as const, images: { unoptimized: true } } : {}),
   images: {
     domains: [],
     unoptimized: true,

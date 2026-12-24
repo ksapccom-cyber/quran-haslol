@@ -3,6 +3,18 @@ import { NextRequest, NextResponse } from "next/server";
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
+/**
+ * معرّف قناة الإشعار لأندرويد (يُنشأ في لوحة OneSignal: Settings ← Push & in-app setup
+ * ← Android Notification Channels) وتُضبط فيها الأهمية Urgent/High والصوت المخصص
+ * `adhan_full` (بلا امتداد الملف). القناة هي ما يجعل الأذان الكامل يُسمَع والتطبيق مغلق.
+ */
+const ANDROID_ADHAN_CHANNEL = "adhan";
+/**
+ * ملف صوت الإشعار على iOS — يجب أن يكون مورداً داخل حزمة التطبيق
+ * (سُجِّل في مشروع Xcode عبر scripts/add-xcode-resource.mjs). آبل تفرض أقل من 30 ثانية.
+ */
+const IOS_ADHAN_SOUND = "adhan_start.wav";
+
 interface ScheduleItem {
   name: string;
   key?: string;
@@ -70,6 +82,10 @@ export async function POST(req: NextRequest) {
             en: `It is now time for ${item.name} — tap to hear the full adhan`,
           },
           url: `https://quran-haslol.vercel.app/prayer?adhan=${encodeURIComponent(item.key || "auto")}`,
+          // الصوت المخصص — يُطبَّق على التطبيقات الأصلية فقط، ويُهمَل على دفع الويب
+          ios_sound: IOS_ADHAN_SOUND,
+          android_channel_id: ANDROID_ADHAN_CHANNEL,
+          huawei_channel_id: ANDROID_ADHAN_CHANNEL,
           send_after: item.at,
           ttl: 900,
         }),

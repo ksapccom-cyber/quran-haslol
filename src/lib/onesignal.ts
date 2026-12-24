@@ -15,15 +15,54 @@ export function isOneSignalConfigured(): boolean {
   return ONESIGNAL_APP_ID.trim().length > 0;
 }
 
+/**
+ * هل نعمل داخل تطبيق أصلي (Capacitor)؟
+ * هذا الفارق هو جوهر عمل الصوت المخصص: دفع الويب لا يدعم صوتاً مخصّصاً إطلاقاً،
+ * بينما SDK الأصلي يقبل `ios_sound` و`android_channel_id` بملفات مضمَّنة في التطبيق.
+ */
+export function isNativeApp(): boolean {
+  if (typeof window === "undefined") return false;
+  const cap = (window as AnyWindow).Capacitor;
+  try {
+    return Boolean(cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform());
+  } catch {
+    return false;
+  }
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyWindow = Window & Record<string, any>;
 
 let initPromise: Promise<void> | null = null;
 
+/** التهيئة على التطبيقات الأصلية عبر الإضافة الرسمية @onesignal/capacitor-plugin */
+async function initNativeOneSignal(): Promise<void> {
+  try {
+    const mod = await import("@onesignal/capacitor-plugin");
+    const OS = (mod as { default?: any }).default ?? (mod as any);
+    if (!(window as AnyWindow).__quranOneSignalNativeInited) {
+      await OS.initialize({ appId: ONESIGNAL_APP_ID });
+      (window as AnyWindow).__quranOneSignalNativeInited = true;
+    }
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Riyadh";
+      await OS.addTags({ tags: { tz, prayer_method: String(getPrayerMethod()), platform: "native" } });
+    } catch { /* silent */ }
+  } catch {
+    /* silent: أي فشل لا يعطّل التطبيق */
+  }
+}
+
 export function initOneSignal(): Promise<void> {
   if (!isOneSignalConfigured()) return Promise.resolve();
   if (typeof window === "undefined") return Promise.resolve();
   if (initPromise) return initPromise;
+
+  // التطبيق الأصلي: SDK أصلي — لا نحمّل SDK الويب إطلاقاً حتى لا يُسجَّل الجهاز مرتين
+  if (isNativeApp()) {
+    initPromise = initNativeOneSignal();
+    return initPromise;
+  }
 
   initPromise = new Promise<void>((resolve) => {
     const w = window as AnyWindow;
@@ -71,6 +110,17 @@ export function initOneSignal(): Promise<void> {
 export async function requestOneSignalPermission(): Promise<boolean> {
   if (!isOneSignalConfigured()) return false;
   await initOneSignal();
+
+  if (isNativeApp()) {
+    try {
+      const mod = await import("@onesignal/capacitor-plugin");
+      const OS = (mod as { default?: any }).default ?? (mod as any);
+      return Boolean(await OS.Notifications?.requestPermission?.(true));
+    } catch {
+      return false;
+    }
+  }
+
   const w = window as AnyWindow;
   const OS = w.OneSignal;
   if (!OS) return false;
@@ -89,6 +139,22 @@ export async function requestOneSignalPermission(): Promise<boolean> {
 export async function getOneSignalPlayerId(): Promise<string | null> {
   if (!isOneSignalConfigured()) return null;
   await initOneSignal();
+
+  // التطبيق الأصلي: معرّف الاشتراك من SDK الأصلي — وهو ما يقبل ios_sound/android_channel_id
+  if (isNativeApp()) {
+    for (let i = 0; i < 12; i++) {
+      try {
+        const mod = await import("@onesignal/capacitor-plugin");
+        const OS = (mod as { default?: any }).default ?? (mod as any);
+        const res = await OS.getPushSubscriptionId?.();
+        const id = res?.id ?? res;
+        if (id) return String(id);
+      } catch { /* silent */ }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return null;
+  }
+
   const w = window as AnyWindow;
   const OS = w.OneSignal;
   if (!OS) return null;

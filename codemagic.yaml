@@ -1,0 +1,182 @@
+workflows:
+  # ─────────────────────────────────────────────────────────────
+  # iOS — بناء IPA ورفعه إلى TestFlight
+  # مبني على وصفة «Capacitor 8 SPM» المُختبَرة في المشاريع السابقة،
+  # بثلاث فروق جوهرية عن CocoaPods: لا pod install، ولا workspace،
+  # وترقية المخطّط التلقائي إلى مشترك.
+  # ─────────────────────────────────────────────────────────────
+  ios-quran:
+    name: القرآن الكريم — بناء ونشر iOS
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    integrations:
+      # أنشئ هذا الربط من Codemagic: Teams -> Integrations -> App Store Connect
+      # وأدخل Issuer ID + Key ID + ملف .p8 (لا تضع أي سر في هذا الملف)
+      app_store_connect: Quran_AppStore
+    environment:
+      vars:
+        BUNDLE_ID: "com.ksapc.quranhaslol"
+        APPLE_TEAM_ID: "AK944MTQK9"
+        XCODE_PROJECT: "ios/App/App.xcodeproj"
+        XCODE_SCHEME: "App"
+      node: 20
+      xcode: latest
+      # لا cocoapods — Capacitor 9 يستخدم Swift Package Manager
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: تثبيت حزم npm
+        script: npm ci
+
+      - name: بناء واجهة الويب الثابتة للجوال
+        script: |
+          set -e
+          # scripts/build-mobile.mjs يُخفي مجلد مسارات API أثناء التصدير الثابت
+          npm run build:mobile
+          test -f out/index.html || { echo "فشل التصدير: لا يوجد out/index.html"; exit 1; }
+
+      - name: مزامنة Capacitor مع مشروع iOS
+        script: npx cap sync ios
+
+      - name: إصلاح مسارات Package.swift (ويندوز يكتب شرطات معكوسة)
+        script: |
+          set -e
+          # cap sync قد يكتب مسارات بشرطات معكوسة على ويندوز، وماك يفسّرها كمحارف تهريب
+          if [ -f ios/App/CapApp-SPM/Package.swift ]; then
+            sed -i '' 's|\\|/|g' ios/App/CapApp-SPM/Package.swift
+            echo "── Package.swift بعد الإصلاح ──"
+            cat ios/App/CapApp-SPM/Package.swift
+          fi
+
+      - name: تهيئة مخطّط Xcode
+        script: |
+          set -e
+          PROJ="$XCODE_PROJECT"
+          xcodebuild -project "$PROJ" -list >/dev/null 2>&1 || true
+          SHARED="$PROJ/xcshareddata/xcschemes"
+          mkdir -p "$SHARED"
+          for d in "$PROJ"/xcuserdata/*.xcuserdatad/xcschemes; do
+            [ -d "$d" ] || continue
+            cp -f "$d/App.xcscheme" "$SHARED/" 2>/dev/null || true
+          done
+          xcodebuild -project "$PROJ" -list | sed -n '/Schemes/,$p'
+
+      - name: حلّ حزم Swift
+        script: |
+          set +e
+          xcodebuild -resolvePackageDependencies -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" 2>&1 | tail -30
+          xcodebuild -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" -showBuildSettings 2>&1 | head -20
+          exit 0
+
+      - name: إعداد توقيع الكود (مفتاح جديد + شهادة توزيع + ملف تعريف)
+        script: |
+          set -e
+          keychain initialize
+          openssl genrsa -out /tmp/quran_cert_key.pem 2048
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --certificate-key=@file:/tmp/quran_cert_key.pem \
+            --create
+          keychain add-certificates
+          xcode-project use-profiles
+          echo "===== ملفات التعريف المثبَّتة ====="
+          ls -la "$HOME/Library/MobileDevice/Provisioning Profiles/" 2>/dev/null || echo "لا توجد ملفات تعريف!"
+          echo "===== شهادات التوقيع ====="
+          security find-identity -v -p codesigning || true
+          echo "===== التحقق من وجود ملف صوت الأذان في الحزمة ====="
+          ls -la ios/App/App/adhan_start.wav
+
+      - name: ترقيم نسخة البناء
+        script: |
+          set -e
+          # agvtool يتوقّع معرّفاً رقمياً لا Bundle ID — نستخدم date +%s كما توصي الوصفة
+          BUILD_NUMBER=$(date +%s)
+          cd ios/App
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" App/Info.plist
+          echo "رقم البناء: $BUILD_NUMBER"
+
+      - name: بناء IPA للتوزيع
+        script: |
+          set -e
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME" \
+            -- \
+            archive-xcargs "DEVELOPMENT_TEAM=$APPLE_TEAM_ID"
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+
+    publishing:
+      app_store_connect:
+        auth: integration
+        # نرفع إلى TestFlight فقط — الإرسال لمراجعة App Store يتم يدوياً بعد تجهيز صفحة المتجر
+        submit_to_testflight: true
+      email:
+        recipients:
+          - sesp.com.sa@gmail.com
+        notify:
+          success: true
+          failure: true
+
+  # ─────────────────────────────────────────────────────────────
+  # Android — بناء AAB ورفعه إلى Google Play (مسار داخلي أولاً)
+  # ─────────────────────────────────────────────────────────────
+  android-quran:
+    name: القرآن الكريم — بناء ونشر Android
+    max_build_duration: 60
+    instance_type: standard
+    environment:
+      groups:
+        - google_play
+      vars:
+        BUNDLE_ID: "com.ksapc.quranhaslol"
+      node: 20
+      java: 17
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+    scripts:
+      - name: تثبيت حزم npm
+        script: npm ci
+
+      - name: بناء واجهة الويب الثابتة للجوال
+        script: |
+          set -e
+          npm run build:mobile
+          test -f out/index.html || { echo "فشل التصدير"; exit 1; }
+
+      - name: مزامنة Capacitor مع Android
+        script: |
+          set -e
+          npx cap sync android
+          echo "===== التحقق من ملف صوت الأذان في res/raw ====="
+          ls -la android/app/src/main/res/raw/
+
+      - name: بناء حزمة التطبيق
+        script: |
+          set -e
+          cd android
+          ./gradlew bundleRelease
+
+    artifacts:
+      - android/app/build/outputs/bundle/release/*.aab
+
+    publishing:
+      google_play:
+        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+      email:
+        recipients:
+          - sesp.com.sa@gmail.com
+        notify:
+          success: true
+          failure: true
